@@ -1,0 +1,144 @@
+(function (global) {
+  'use strict';
+
+  const LH = (global.LH = global.LH || {});
+
+  const DATA_KEY = 'life_helper_pwa_data_v1';
+  const SYNC_KEY = 'life_helper_pwa_sync_v1';
+
+  function uid(prefix) {
+    return (prefix || 'id') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function createInitialData() {
+    return {
+      updatedAt: new Date(0).toISOString(),
+      deletedIds: {},
+      exchangeRateRmPerSgd: 3.3,
+      customRegions: [],
+      priceRecords: [],
+      expiryWarningDays: 3,
+      customPantryLocations: [],
+      pantryItems: [],
+      reminders: []
+    };
+  }
+
+  function normalizeData(raw) {
+    const base = createInitialData();
+    if (!raw || typeof raw !== 'object') return base;
+    return Object.assign({}, base, raw, {
+      updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : base.updatedAt,
+      deletedIds: raw.deletedIds && typeof raw.deletedIds === 'object' && !Array.isArray(raw.deletedIds) ? raw.deletedIds : {},
+      exchangeRateRmPerSgd: Number(raw.exchangeRateRmPerSgd) > 0 ? Number(raw.exchangeRateRmPerSgd) : 3.3,
+      expiryWarningDays: Number(raw.expiryWarningDays) >= 0 ? Number(raw.expiryWarningDays) : 3,
+      customRegions: Array.isArray(raw.customRegions) ? raw.customRegions : [],
+      priceRecords: Array.isArray(raw.priceRecords) ? raw.priceRecords : [],
+      customPantryLocations: Array.isArray(raw.customPantryLocations) ? raw.customPantryLocations : [],
+      pantryItems: Array.isArray(raw.pantryItems) ? raw.pantryItems : [],
+      reminders: Array.isArray(raw.reminders) ? raw.reminders : []
+    });
+  }
+
+  function loadData() {
+    try {
+      const raw = localStorage.getItem(DATA_KEY);
+      return raw ? normalizeData(JSON.parse(raw)) : createInitialData();
+    } catch (e) {
+      return createInitialData();
+    }
+  }
+
+  function saveData(data) {
+    try {
+      localStorage.setItem(DATA_KEY, JSON.stringify(data));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function createInitialSyncMeta() {
+    return {
+      config: { supabaseUrl: '', supabaseAnonKey: '' },
+      session: null,
+      hasPendingChanges: false,
+      lastSyncedAt: null
+    };
+  }
+
+  function loadSyncMeta() {
+    try {
+      const raw = localStorage.getItem(SYNC_KEY);
+      if (!raw) return createInitialSyncMeta();
+      const parsed = JSON.parse(raw);
+      return {
+        config: {
+          supabaseUrl: (parsed.config && parsed.config.supabaseUrl) || '',
+          supabaseAnonKey: (parsed.config && parsed.config.supabaseAnonKey) || ''
+        },
+        session: parsed.session || null,
+        hasPendingChanges: Boolean(parsed.hasPendingChanges),
+        lastSyncedAt: parsed.lastSyncedAt || null
+      };
+    } catch (e) {
+      return createInitialSyncMeta();
+    }
+  }
+
+  function saveSyncMeta(meta) {
+    try {
+      localStorage.setItem(SYNC_KEY, JSON.stringify(meta));
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  /**
+   * 将用户选择的截图压缩到适合 localStorage / 云端存储的大小
+   */
+  function compressImageFile(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onerror = function () { reject(new Error('读取图片失败')); };
+      reader.onload = function () {
+        const img = new Image();
+        img.onerror = function () { reject(new Error('图片格式不支持')); };
+        img.onload = function () {
+          const maxDim = 900;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.72));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  LH.storage = {
+    uid: uid,
+    createInitialData: createInitialData,
+    normalizeData: normalizeData,
+    loadData: loadData,
+    saveData: saveData,
+    createInitialSyncMeta: createInitialSyncMeta,
+    loadSyncMeta: loadSyncMeta,
+    saveSyncMeta: saveSyncMeta,
+    compressImageFile: compressImageFile
+  };
+})(window);

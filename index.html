@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1E4D3B" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="生活小助手" />
+  <title>生活小助手 | 购物比价 · 先吃清单 · 自订提醒</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部栏 -->
+    <header class="top-header">
+      <h1 class="header-title" id="header-title">购物比价</h1>
+      <button type="button" class="sync-pill" id="sync-status-pill">本地离线模式</button>
+    </header>
+
+    <!-- ① 购物比价 -->
+    <main class="main-content" id="tab-compare">
+      <section class="card rate-card">
+        <div class="rate-row">
+          <span class="rate-label">手动汇率</span>
+          <strong>1 SGD =</strong>
+          <input type="number" id="rm-rate-input" class="rate-input" step="0.01" min="0.01" value="3.30" aria-label="1 SGD 兑换 RM 汇率" />
+          <strong>RM</strong>
+        </div>
+        <div class="hint-text">所有商品自动换算成 SGD 单价排序，不同单位不会混比</div>
+      </section>
+
+      <div class="action-bar">
+        <input type="search" id="compare-search" class="input" placeholder="搜索常买商品或店铺..." />
+        <button type="button" class="btn btn-primary" id="btn-open-add-price">＋ 记一笔</button>
+      </div>
+
+      <div class="chips-scroll hidden" id="saved-products-chips"></div>
+      <div id="compare-list" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </main>
+
+    <!-- ② 冰箱零食先吃清单 -->
+    <main class="main-content hidden" id="tab-pantry">
+      <div class="action-bar">
+        <div class="segment-bar">
+          <button type="button" class="segment-btn active" id="pantry-mode-priority">先吃首页 (0)</button>
+          <button type="button" class="segment-btn" id="pantry-mode-all">完整库存 (0)</button>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-open-add-pantry">＋ 添加</button>
+      </div>
+
+      <div class="chips-scroll hidden" id="pantry-location-filters"></div>
+      <div id="pantry-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </main>
+
+    <!-- ③ 自订提醒 -->
+    <main class="main-content hidden" id="tab-reminders">
+      <div class="notice-banner" id="reminder-web-notice">
+        <span>📅 手机网页点<strong>「加入手机日历」</strong>可生成带闹钟的日程，锁屏 100% 准时响。</span>
+        <button type="button" class="btn btn-outline btn-xs hidden" id="btn-req-web-notif">网页提醒权限</button>
+      </div>
+
+      <div class="action-bar" style="justify-content:space-between;">
+        <span style="font-weight:700;color:var(--text-secondary);" id="reminders-count-text">共 0 条自订提醒</span>
+        <button type="button" class="btn btn-primary" id="btn-open-add-reminder">＋ 新建提醒</button>
+      </div>
+
+      <div id="reminders-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </main>
+
+    <!-- 底部 3 个主标签 -->
+    <nav class="bottom-nav" aria-label="主导航">
+      <button type="button" class="nav-tab active" data-tab="compare">
+        <span class="nav-icon">🏷️</span>
+        <span>购物比价</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="pantry">
+        <span class="nav-icon">🍱</span>
+        <span>先吃清单</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="reminders">
+        <span class="nav-icon">⏰</span>
+        <span>自订提醒</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 弹窗：添加/编辑比价 -->
+  <div class="modal-backdrop" id="modal-price">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="price-modal-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="price-modal-title">添加购物比价记录</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-price">关闭</button>
+      </div>
+      <form id="price-form" style="display:flex;flex-direction:column;gap:12px;">
+        <input type="hidden" id="price-edit-id" value="" />
+        <div class="form-group">
+          <label class="form-label" for="price-product">商品名 *</label>
+          <input type="text" id="price-product" class="input" placeholder="例如：纸尿裤、鲜奶、洗衣液" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">地点（地区）*</label>
+          <div class="seg-3" id="region-mode-buttons">
+            <button type="button" class="seg-option" data-region-mode="新加坡">新加坡</button>
+            <button type="button" class="seg-option active" data-region-mode="马来西亚">马来西亚</button>
+            <button type="button" class="seg-option" data-region-mode="其他">其他（填写）</button>
+          </div>
+          <div id="custom-region-wrap" class="hidden" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+            <input type="text" id="price-custom-region" class="input" placeholder="填写地点（例如：日本、中国、泰国）" />
+            <div class="chips-scroll hidden" id="custom-region-chips"></div>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="form-group">
+            <label class="form-label" for="price-amount">价格 *</label>
+            <input type="number" id="price-amount" class="input" step="0.01" min="0.01" placeholder="例如：39.90" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">币种 *</label>
+            <div class="seg-3" id="currency-buttons">
+              <button type="button" class="seg-option" data-currency="SGD">SGD</button>
+              <button type="button" class="seg-option active" data-currency="RM">RM</button>
+              <button type="button" class="seg-option" data-currency="OTHER">Other</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="other-rate-box hidden" id="other-rate-box">
+          <label class="form-label" for="other-rate-input">汇率 (SGD : Other) *</label>
+          <div class="rate-row">
+            <strong>1 SGD =</strong>
+            <input type="number" id="other-rate-input" class="rate-input" step="0.0001" min="0.0001" placeholder="5.5" />
+            <input type="text" id="other-currency-label" class="input" style="flex:1;min-width:110px;" placeholder="Other（可填 CNY/JPY）" />
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="form-group">
+            <label class="form-label" for="price-qty">数量 *</label>
+            <input type="number" id="price-qty" class="input" step="0.01" min="0.01" placeholder="例如：500 或 60" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">单位 *</label>
+            <div class="chips-wrap" id="unit-chips"></div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="price-store">店名 *</label>
+          <input type="text" id="price-store" class="input" placeholder="例如：Lotus’s、NTUC、堂吉诃德" required />
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block">保存比价记录</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗：添加/编辑冰箱食品 -->
+  <div class="modal-backdrop" id="modal-pantry">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="pantry-modal-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="pantry-modal-title">添加食品</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-pantry">关闭</button>
+      </div>
+      <form id="pantry-form" style="display:flex;flex-direction:column;gap:12px;">
+        <input type="hidden" id="pantry-edit-id" value="" />
+        <div class="form-group">
+          <label class="form-label" for="pantry-name">食品名称 *</label>
+          <input type="text" id="pantry-name" class="input" placeholder="例如：鲜牛奶、吐司、草莓、薯片" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="pantry-qty">数量</label>
+          <input type="text" id="pantry-qty" class="input" placeholder="例如：1 盒、半袋" value="1" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">存放位置</label>
+          <div class="chips-scroll" id="pantry-form-loc-chips"></div>
+          <div class="action-bar" style="margin-top:4px;">
+            <input type="text" id="pantry-custom-loc" class="input" placeholder="自订存放位置（如：茶水柜）" />
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-pantry-loc">添加</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="pantry-expiry">到期日 *</label>
+          <input type="date" id="pantry-expiry" class="input" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">保存食品</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗：添加/编辑自订提醒 -->
+  <div class="modal-backdrop" id="modal-reminder">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="reminder-modal-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="reminder-modal-title">新建自订提醒</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-reminder">关闭</button>
+      </div>
+      <form id="reminder-form" style="display:flex;flex-direction:column;gap:12px;">
+        <input type="hidden" id="rem-edit-id" value="" />
+        <div class="form-group">
+          <label class="form-label" for="rem-title">通知标题 *</label>
+          <input type="text" id="rem-title" class="input" placeholder="例如：记得带宝宝的备用衣服" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="rem-body">通知正文（选填）</label>
+          <textarea id="rem-body" class="textarea" placeholder="补充具体内容、清单或注意事项..."></textarea>
+        </div>
+        <div class="row-2">
+          <div class="form-group">
+            <label class="form-label" for="rem-date">提醒日期 *</label>
+            <input type="date" id="rem-date" class="input" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="rem-time">提醒时间 *</label>
+            <input type="time" id="rem-time" class="input" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">准时提醒 + 可选提前提醒</label>
+          <div class="chips-scroll" id="rem-advance-chips"></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="rem-url">附带链接（选填）</label>
+          <input type="url" id="rem-url" class="input" placeholder="https://..." />
+        </div>
+        <div class="form-group">
+          <label class="form-label">附带截图（选填）</label>
+          <div class="action-bar">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+              🖼 选择截图/照片
+              <input type="file" id="rem-image-file" accept="image/*" class="hidden" />
+            </label>
+            <button type="button" class="btn btn-danger-soft btn-sm hidden" id="btn-rem-remove-img">移除截图</button>
+          </div>
+          <img id="rem-image-preview" class="preview-img hidden" alt="提醒截图预览" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">保存提醒</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗：提醒详情 -->
+  <div class="modal-backdrop" id="modal-reminder-detail">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="提醒详情">
+      <div class="modal-header">
+        <h2 class="modal-title">提醒详情</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-reminder-detail">关闭</button>
+      </div>
+      <div id="rem-detail-body" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </div>
+  </div>
+
+  <!-- 弹窗：离线状态与云端同步 / 备份 -->
+  <div class="modal-backdrop" id="modal-sync">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="离线使用与云端自动同步">
+      <div class="modal-header">
+        <h2 class="modal-title">离线使用与云端自动同步</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-sync">关闭</button>
+      </div>
+
+      <div class="card" style="background:var(--subtle);box-shadow:none;" id="sync-detail-box"></div>
+
+      <div class="notice-banner" style="flex-direction:column;align-items:flex-start;gap:4px;">
+        <strong>📱 添加到手机桌面（完全免费，脱离电脑使用）</strong>
+        <span>• iPhone Safari：点底部「分享」→「添加到主屏幕」</span>
+        <span>• Android Chrome：点右上角「⋮」→「安装应用 / 添加到主屏幕」</span>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="sync-sb-url">Supabase Project URL（选填，用于联网同步）</label>
+        <input type="url" id="sync-sb-url" class="input" placeholder="https://xxxxx.supabase.co" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sync-sb-key">Supabase Publishable / Anon Key（选填）</label>
+        <input type="password" id="sync-sb-key" class="input" placeholder="sb_publishable_..." />
+      </div>
+      <button type="button" class="btn btn-secondary btn-block" id="btn-save-sync-config">保存云端配置</button>
+
+      <div id="sync-auth-logged-out" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row-2">
+          <input type="email" id="sync-email" class="input" placeholder="登录邮箱" />
+          <input type="password" id="sync-password" class="input" placeholder="密码" />
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="btn-sync-login">登录并开启联网自动同步</button>
+      </div>
+
+      <div id="sync-auth-logged-in" class="hidden" style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-primary" style="flex:1;" id="btn-sync-now">🔄 立即合并同步</button>
+        <button type="button" class="btn btn-danger-soft" id="btn-sync-logout">退出登录</button>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-export-json">💾 导出全部备份</button>
+        <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+          📥 导入备份恢复
+          <input type="file" id="input-import-json" accept=".json" class="hidden" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script defer src="js/logic.js"></script>
+  <script defer src="js/storage.js"></script>
+  <script defer src="js/sync.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
