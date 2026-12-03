@@ -85,7 +85,7 @@
 
   function switchTab(tab) {
     activeTab = tab;
-    $('header-title').textContent = TAB_TITLES[tab] || '生活小助手';
+    $('header-title').textContent = TAB_TITLES[tab] || '牛牛生活小管家';
     ['compare', 'pantry', 'reminders'].forEach(function (t) {
       $('tab-' + t).classList.toggle('hidden', t !== tab);
     });
@@ -964,7 +964,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = '生活小助手_备份_' + LH.logic.formatLocalDate(new Date()) + '.json';
+      a.download = '牛牛生活小管家_备份_' + LH.logic.formatLocalDate(new Date()) + '.json';
       document.body.appendChild(a);
       a.click();
       setTimeout(function () {
