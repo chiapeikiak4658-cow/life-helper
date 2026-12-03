@@ -1,4 +1,4 @@
-const CACHE_NAME = 'life-helper-pwa-v2';
+const CACHE_NAME = 'life-helper-pwa-v3';
 
 const APP_SHELL_FILES = [
   './',

@@ -5,6 +5,8 @@
 
   const DATA_KEY = 'life_helper_pwa_data_v1';
   const SYNC_KEY = 'life_helper_pwa_sync_v1';
+  const DEFAULT_SUPABASE_URL = 'https://zircfwchexloehmkfgtu.supabase.co';
+  const DEFAULT_SUPABASE_KEY = 'sb_publishable_5tSunMMjoaT01aA0Gi6sMw_GmozUxeM';
 
   function uid(prefix) {
     return (prefix || 'id') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
@@ -60,7 +62,7 @@
 
   function createInitialSyncMeta() {
     return {
-      config: { supabaseUrl: '', supabaseAnonKey: '' },
+      config: { supabaseUrl: DEFAULT_SUPABASE_URL, supabaseAnonKey: DEFAULT_SUPABASE_KEY },
       session: null,
       hasPendingChanges: false,
       lastSyncedAt: null
@@ -74,8 +76,8 @@
       const parsed = JSON.parse(raw);
       return {
         config: {
-          supabaseUrl: (parsed.config && parsed.config.supabaseUrl) || '',
-          supabaseAnonKey: (parsed.config && parsed.config.supabaseAnonKey) || ''
+          supabaseUrl: (parsed.config && parsed.config.supabaseUrl) || DEFAULT_SUPABASE_URL,
+          supabaseAnonKey: (parsed.config && parsed.config.supabaseAnonKey) || DEFAULT_SUPABASE_KEY
         },
         session: parsed.session || null,
         hasPendingChanges: Boolean(parsed.hasPendingChanges),
