@@ -768,6 +768,14 @@ button, input, select, textarea {
   color: var(--text-muted);
 }
 
+.splash-version {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
 .compare-toolbar {
   display: flex;
   align-items: center;
