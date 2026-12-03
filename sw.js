@@ -1,13 +1,13 @@
-const CACHE_NAME = 'life-helper-pwa-v3';
+const CACHE_NAME = 'life-helper-pwa-v4';
 
 const APP_SHELL_FILES = [
   './',
   './index.html',
-  './css/styles.css',
-  './js/logic.js',
-  './js/storage.js',
-  './js/sync.js',
-  './js/app.js',
+  './css/styles.css?v=4',
+  './js/logic.js?v=4',
+  './js/storage.js?v=4',
+  './js/sync.js?v=4',
+  './js/app.js?v=4',
   './manifest.webmanifest',
   './icons/icon-192.png?v=2',
   './icons/icon-512.png?v=2'
@@ -15,7 +15,13 @@ const APP_SHELL_FILES = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_FILES))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        APP_SHELL_FILES.map((url) =>
+          cache.add(new Request(url, { cache: 'reload' })).catch(() => {})
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -44,28 +50,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // 有网优先拿最新版本并顺便更新离线缓存；断网（飞行模式）秒回本地缓存
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) {
-        // 后台静默更新缓存，保证秒开同时下次刷新能拿到最新版本
-        fetch(req)
-          .then((res) => {
-            if (res && res.status === 200) {
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, res.clone()));
-            }
-          })
-          .catch(() => {});
-        return cached;
-      }
-      return fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
+    fetch(req, { cache: 'no-cache' })
+      .then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(req).then((cached) => {
+          if (cached) return cached;
+          if (req.mode === 'navigate') return caches.match('./index.html');
+          return new Response('', { status: 504 });
         })
-        .catch(() => caches.match('./index.html'));
-    })
+      )
   );
 });
