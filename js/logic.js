@@ -6,11 +6,12 @@
   const UNITS = ['g', 'kg', 'ml', 'l', '片', '件', '包', '瓶', '盒'];
   const DEFAULT_PANTRY_LOCATIONS = ['冷藏', '冷冻', '零食柜', '移动柜'];
 
-  const PRESET_REGIONS = ['新加坡', '马来西亚', '中国', '欧洲', '英国', '美国'];
+  const PRESET_REGIONS = ['新加坡', '马来西亚', '中国', '欧盟', '英国', '美国'];
   const REGION_CURRENCY_MAP = {
     '新加坡': 'SGD',
     '马来西亚': 'MYR',
     '中国': 'RMB',
+    '欧盟': 'EUR',
     '欧洲': 'EUR',
     '英国': 'GBP',
     '美国': 'USD',
@@ -19,11 +20,22 @@
   const DEFAULT_EXCHANGE_RATES = {
     MYR: 3.3,
     RMB: 5.5,
-    EUR: 0.69,
-    GBP: 0.59,
-    USD: 0.74
+    EUR: 1.45,
+    GBP: 1.70,
+    USD: 1.35,
+    OTHER: 1.0
   };
+  const SGD_PER_UNIT_CURRENCIES = ['USD', 'GBP', 'EUR'];
   const SUPPORTED_CURRENCIES = ['SGD', 'MYR', 'RMB', 'EUR', 'GBP', 'USD', 'OTHER'];
+
+  function normalizeRegion(region) {
+    if (region === '欧洲') return '欧盟';
+    return region;
+  }
+
+  function isForeignToSgdRate(cur) {
+    return SGD_PER_UNIT_CURRENCIES.indexOf(normalizeCurrency(cur)) !== -1;
+  }
 
   function normalizeCurrency(cur) {
     if (cur === 'RM') return 'MYR';
@@ -31,7 +43,7 @@
     return 'SGD';
   }
 
-  function normalizeExchangeRates(ratesOrNum) {
+  function normalizeExchangeRates(ratesOrNum, rateFormatVersion) {
     if (typeof ratesOrNum === 'number') {
       return Object.assign({}, DEFAULT_EXCHANGE_RATES, {
         MYR: ratesOrNum > 0 ? ratesOrNum : DEFAULT_EXCHANGE_RATES.MYR
@@ -41,7 +53,16 @@
     const result = {};
     Object.keys(DEFAULT_EXCHANGE_RATES).forEach(function (k) {
       const val = Number(r[k]);
-      result[k] = Number.isFinite(val) && val > 0 ? val : DEFAULT_EXCHANGE_RATES[k];
+      if (!Number.isFinite(val) || val <= 0) {
+        result[k] = DEFAULT_EXCHANGE_RATES[k];
+        return;
+      }
+      // 自动迁移旧版倒数汇率（例如 0.69/0.59/0.74）为 1 外币 = ? SGD
+      if (rateFormatVersion !== 2 && SGD_PER_UNIT_CURRENCIES.indexOf(k) !== -1 && val < 1.0) {
+        result[k] = DEFAULT_EXCHANGE_RATES[k];
+        return;
+      }
+      result[k] = val;
     });
     return result;
   }
@@ -87,14 +108,17 @@
     if (!Number.isFinite(p) || p <= 0) return 0;
     const cur = normalizeCurrency(currency);
     if (cur === 'SGD') return p;
+    const rates = normalizeExchangeRates(exchangeRatesOrRmRate, 2);
     if (cur === 'OTHER') {
-      const otherRate = Number(customExchangeRatePerSgd);
+      const otherRate = Number(customExchangeRatePerSgd) > 0 ? Number(customExchangeRatePerSgd) : Number(rates.OTHER);
       if (!Number.isFinite(otherRate) || otherRate <= 0) return 0;
       return p / otherRate;
     }
-    const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
     const rate = Number(rates[cur]);
     if (!Number.isFinite(rate) || rate <= 0) return 0;
+    if (isForeignToSgdRate(cur)) {
+      return p * rate;
+    }
     return p / rate;
   }
 
@@ -103,20 +127,20 @@
     if (!Number.isFinite(val)) return 0;
     const disp = normalizeCurrency(displayCurrency);
     if (disp === 'MYR') {
-      const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
+      const rates = normalizeExchangeRates(exchangeRatesOrRmRate, 2);
       return val * rates.MYR;
     }
     return val;
   }
 
   function formatLocationDisplay(region, storeName) {
-    return [String(region || '').trim(), String(storeName || '').trim()]
+    return [String(normalizeRegion(region) || '').trim(), String(storeName || '').trim()]
       .filter(Boolean)
       .join('｜');
   }
 
   function evaluatePriceRecord(record, exchangeRatesOrRmRate, displayCurrency) {
-    const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
+    const rates = normalizeExchangeRates(exchangeRatesOrRmRate, 2);
     const disp = normalizeCurrency(displayCurrency || 'SGD') === 'MYR' ? 'MYR' : 'SGD';
     const norm = getUnitNormalization(record.unit);
     const normCur = normalizeCurrency(record.currency);
@@ -148,7 +172,7 @@
   }
 
   function buildProductComparisons(records, exchangeRatesOrRmRate, displayCurrency) {
-    const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
+    const rates = normalizeExchangeRates(exchangeRatesOrRmRate, 2);
     const disp = normalizeCurrency(displayCurrency || 'SGD') === 'MYR' ? 'MYR' : 'SGD';
     const byProduct = new Map();
     (records || []).forEach(function (rec) {
@@ -338,7 +362,8 @@
     const chosenRates = normalizeExchangeRates(
       localIsNewer
         ? local.exchangeRates || local.exchangeRateRmPerSgd
-        : remote.exchangeRates || remote.exchangeRateRmPerSgd
+        : remote.exchangeRates || remote.exchangeRateRmPerSgd,
+      localIsNewer ? local.rateFormatVersion : remote.rateFormatVersion
     );
 
     const chosenDisp = normalizeCurrency(
@@ -350,6 +375,7 @@
     return {
       updatedAt: (localIsNewer ? localUpdatedAt : remoteUpdatedAt) || new Date().toISOString(),
       deletedIds: deletedIds,
+      rateFormatVersion: 2,
       exchangeRateRmPerSgd: chosenRates.MYR,
       exchangeRates: chosenRates,
       displayUnitCurrency: chosenDisp,
@@ -391,7 +417,10 @@
     PRESET_REGIONS: PRESET_REGIONS,
     REGION_CURRENCY_MAP: REGION_CURRENCY_MAP,
     DEFAULT_EXCHANGE_RATES: DEFAULT_EXCHANGE_RATES,
+    SGD_PER_UNIT_CURRENCIES: SGD_PER_UNIT_CURRENCIES,
     SUPPORTED_CURRENCIES: SUPPORTED_CURRENCIES,
+    normalizeRegion: normalizeRegion,
+    isForeignToSgdRate: isForeignToSgdRate,
     normalizeCurrency: normalizeCurrency,
     normalizeExchangeRates: normalizeExchangeRates,
     getUnitNormalization: getUnitNormalization,

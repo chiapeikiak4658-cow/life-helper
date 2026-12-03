@@ -15,11 +15,12 @@
   function createInitialData() {
     const defaultRates = LH.logic
       ? Object.assign({}, LH.logic.DEFAULT_EXCHANGE_RATES)
-      : { MYR: 3.3, RMB: 5.5, EUR: 0.69, GBP: 0.59, USD: 0.74 };
+      : { MYR: 3.3, RMB: 5.5, EUR: 1.45, GBP: 1.70, USD: 1.35, OTHER: 1.0 };
 
     return {
       updatedAt: new Date(0).toISOString(),
       deletedIds: {},
+      rateFormatVersion: 2,
       exchangeRateRmPerSgd: defaultRates.MYR,
       exchangeRates: defaultRates,
       displayUnitCurrency: 'SGD',
@@ -37,7 +38,7 @@
     if (!raw || typeof raw !== 'object') return base;
 
     const rates = LH.logic
-      ? LH.logic.normalizeExchangeRates(raw.exchangeRates || raw.exchangeRateRmPerSgd)
+      ? LH.logic.normalizeExchangeRates(raw.exchangeRates || raw.exchangeRateRmPerSgd, raw.rateFormatVersion)
       : Object.assign({}, base.exchangeRates, raw.exchangeRates || {});
 
     const warnDays = LH.logic
@@ -49,6 +50,7 @@
     return Object.assign({}, base, raw, {
       updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : base.updatedAt,
       deletedIds: raw.deletedIds && typeof raw.deletedIds === 'object' && !Array.isArray(raw.deletedIds) ? raw.deletedIds : {},
+      rateFormatVersion: 2,
       exchangeRateRmPerSgd: rates.MYR,
       exchangeRates: rates,
       displayUnitCurrency: dispCur,

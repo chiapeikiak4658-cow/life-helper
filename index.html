@@ -11,9 +11,15 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/png" href="icons/icon-192.png?v=2" />
   <link rel="apple-touch-icon" href="icons/icon-192.png?v=2" />
-  <link rel="stylesheet" href="css/styles.css?v=5" />
+  <link rel="stylesheet" href="css/styles.css?v=6" />
 </head>
 <body>
+  <div id="splash-screen" class="splash-screen" aria-label="启动画面">
+    <img src="icons/icon-512.png?v=2" class="splash-icon" alt="牛牛生活小管家" />
+    <div class="splash-title">小哔的APP就棒</div>
+    <div class="splash-author">Author:小哔爸爸</div>
+  </div>
+
   <div class="app-shell">
     <!-- 顶部栏 -->
     <header class="top-header">
@@ -29,27 +35,32 @@
             <span class="rate-label">1 SGD =</span>
             <input type="number" id="rate-myr-input" class="rate-input" step="0.01" min="0.01" value="3.30" aria-label="1 SGD 兑换 MYR 汇率" />
             <strong>MYR</strong>
-            <button type="button" class="btn btn-outline btn-xs" id="btn-toggle-more-rates">⚙ 更多汇率</button>
           </div>
-          <div class="unit-display-toggle" aria-label="单价显示币种">
-            <button type="button" class="unit-toggle-btn active" data-disp-cur="SGD">SGD/单位</button>
-            <button type="button" class="unit-toggle-btn" data-disp-cur="MYR">MYR/单位</button>
-          </div>
+          <button type="button" class="btn btn-outline btn-xs" id="btn-toggle-more-rates">⚙ 更多汇率</button>
         </div>
 
         <div class="rates-grid hidden" id="more-rates-grid">
+          <label class="rate-mini-item"><span>🇺🇸 1 USD = (SGD)</span><input type="number" step="0.01" min="0.01" data-rate-cur="USD" /></label>
+          <label class="rate-mini-item"><span>🇬🇧 1 GBP = (SGD)</span><input type="number" step="0.01" min="0.01" data-rate-cur="GBP" /></label>
+          <label class="rate-mini-item"><span>🇪🇺 1 EUR = (SGD)</span><input type="number" step="0.01" min="0.01" data-rate-cur="EUR" /></label>
           <label class="rate-mini-item"><span>🇨🇳 1 SGD = (RMB)</span><input type="number" step="0.01" min="0.01" data-rate-cur="RMB" /></label>
-          <label class="rate-mini-item"><span>🇪🇺 1 SGD = (EUR)</span><input type="number" step="0.01" min="0.01" data-rate-cur="EUR" /></label>
-          <label class="rate-mini-item"><span>🇬🇧 1 SGD = (GBP)</span><input type="number" step="0.01" min="0.01" data-rate-cur="GBP" /></label>
-          <label class="rate-mini-item"><span>🇺🇸 1 SGD = (USD)</span><input type="number" step="0.01" min="0.01" data-rate-cur="USD" /></label>
+          <label class="rate-mini-item" style="grid-column:1/-1;"><span>🌐 其他地区 1 SGD = (Other)</span><input type="number" step="0.01" min="0.01" data-rate-cur="OTHER" /></label>
         </div>
 
         <div class="hint-text">支持多国货币换算比较，单价可切换 SGD 或 MYR，不同单位不混比</div>
       </section>
 
       <div class="action-bar">
-        <input type="search" id="compare-search" class="input" placeholder="搜索常买商品或店铺..." />
+        <input type="search" id="compare-search" name="product-search-query" autocomplete="off" class="input" placeholder="搜索常买商品或店铺..." />
         <button type="button" class="btn btn-primary" id="btn-open-add-price">＋ 记一笔</button>
+      </div>
+
+      <div class="compare-toolbar">
+        <span style="font-size:12.5px;font-weight:700;color:var(--text-secondary);">单价显示单位：</span>
+        <div class="unit-display-toggle" aria-label="单价显示币种">
+          <button type="button" class="unit-toggle-btn active" data-disp-cur="SGD">SGD/单位</button>
+          <button type="button" class="unit-toggle-btn" data-disp-cur="MYR">MYR/单位</button>
+        </div>
       </div>
 
       <div class="chips-scroll hidden" id="saved-products-chips"></div>
@@ -151,7 +162,7 @@
             <button type="button" class="chip-btn" data-region-mode="新加坡">新加坡</button>
             <button type="button" class="chip-btn active" data-region-mode="马来西亚">马来西亚</button>
             <button type="button" class="chip-btn" data-region-mode="中国">中国</button>
-            <button type="button" class="chip-btn" data-region-mode="欧洲">欧洲</button>
+            <button type="button" class="chip-btn" data-region-mode="欧盟">欧盟</button>
             <button type="button" class="chip-btn" data-region-mode="英国">英国</button>
             <button type="button" class="chip-btn" data-region-mode="美国">美国</button>
             <button type="button" class="chip-btn" data-region-mode="其他">其他（填写）</button>
@@ -177,7 +188,7 @@
         <div class="other-rate-box hidden" id="modal-rate-box">
           <label class="form-label" id="modal-rate-label" for="modal-rate-input">汇率 *</label>
           <div class="rate-row">
-            <strong>1 SGD =</strong>
+            <strong id="modal-rate-prefix">1 SGD =</strong>
             <input type="number" id="modal-rate-input" class="rate-input" step="0.0001" min="0.0001" placeholder="5.5" />
             <strong id="modal-rate-unit-text">MYR</strong>
             <input type="text" id="other-currency-label" class="input hidden" style="flex:1;min-width:110px;" placeholder="Other（可填 JPY/THB）" />
@@ -338,13 +349,13 @@
       </div>
       <button type="button" class="btn btn-secondary btn-block" id="btn-save-sync-config">保存云端配置</button>
 
-      <div id="sync-auth-logged-out" style="display:flex;flex-direction:column;gap:8px;">
+      <form id="sync-auth-logged-out" style="display:flex;flex-direction:column;gap:8px;">
         <div class="row-2">
-          <input type="email" id="sync-email" class="input" placeholder="登录邮箱" />
-          <input type="password" id="sync-password" class="input" placeholder="密码" />
+          <input type="email" id="sync-email" name="sync-email" autocomplete="username" class="input" placeholder="登录邮箱" />
+          <input type="password" id="sync-password" name="sync-password" autocomplete="current-password" class="input" placeholder="密码" />
         </div>
-        <button type="button" class="btn btn-primary btn-block" id="btn-sync-login">登录并开启联网自动同步</button>
-      </div>
+        <button type="submit" class="btn btn-primary btn-block" id="btn-sync-login">登录并开启联网自动同步</button>
+      </form>
 
       <div id="sync-auth-logged-in" class="hidden" style="display:flex;gap:8px;">
         <button type="button" class="btn btn-primary" style="flex:1;" id="btn-sync-now">🔄 立即合并同步</button>
@@ -363,9 +374,9 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script defer src="js/logic.js?v=5"></script>
-  <script defer src="js/storage.js?v=5"></script>
-  <script defer src="js/sync.js?v=5"></script>
-  <script defer src="js/app.js?v=5"></script>
+  <script defer src="js/logic.js?v=6"></script>
+  <script defer src="js/storage.js?v=6"></script>
+  <script defer src="js/sync.js?v=6"></script>
+  <script defer src="js/app.js?v=6"></script>
 </body>
 </html>

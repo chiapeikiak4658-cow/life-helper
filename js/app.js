@@ -128,16 +128,33 @@
       rateBox.classList.add('hidden');
     } else {
       rateBox.classList.remove('hidden');
+      const prefixText = $('modal-rate-prefix');
       const unitText = $('modal-rate-unit-text');
       const otherLabelInput = $('other-currency-label');
       const rateInput = $('modal-rate-input');
 
       if (selectedCurrency === 'OTHER') {
-        $('modal-rate-label').textContent = '汇率 (SGD : Other) *';
+        $('modal-rate-label').textContent = '汇率 (1 SGD = ? Other) *';
+        prefixText.textContent = '1 SGD =';
         unitText.classList.add('hidden');
         otherLabelInput.classList.remove('hidden');
+        const otherDefault = (appData.exchangeRates && appData.exchangeRates.OTHER) || LH.logic.DEFAULT_EXCHANGE_RATES.OTHER;
+        if (!rateInput.value && otherDefault) {
+          rateInput.value = String(otherDefault);
+        }
+      } else if (LH.logic.isForeignToSgdRate(selectedCurrency)) {
+        $('modal-rate-label').textContent = '当前汇率 (1 ' + selectedCurrency + ' = ? SGD) *';
+        prefixText.textContent = '1 ' + selectedCurrency + ' =';
+        unitText.textContent = 'SGD';
+        unitText.classList.remove('hidden');
+        otherLabelInput.classList.add('hidden');
+        const curRate = (appData.exchangeRates && appData.exchangeRates[selectedCurrency]) || LH.logic.DEFAULT_EXCHANGE_RATES[selectedCurrency];
+        if (curRate && document.activeElement !== rateInput) {
+          rateInput.value = String(curRate);
+        }
       } else {
         $('modal-rate-label').textContent = '当前汇率 (1 SGD = ? ' + selectedCurrency + ') *';
+        prefixText.textContent = '1 SGD =';
         unitText.textContent = selectedCurrency;
         unitText.classList.remove('hidden');
         otherLabelInput.classList.add('hidden');
@@ -222,15 +239,16 @@
     $('price-store').value = rec.storeName || '';
     selectedUnit = rec.unit || 'g';
 
-    if (rec.region === '新加坡' || LH.logic.PRESET_REGIONS.indexOf(rec.region) !== -1) {
-      setPriceModalRegionMode(rec.region);
+    const normRegion = LH.logic.normalizeRegion(rec.region);
+    if (normRegion === '新加坡' || LH.logic.PRESET_REGIONS.indexOf(normRegion) !== -1) {
+      setPriceModalRegionMode(normRegion);
       $('price-custom-region').value = '';
     } else {
       setPriceModalRegionMode('其他');
       $('price-custom-region').value = rec.region || '';
     }
 
-    if (rec.region === '新加坡') {
+    if (normRegion === '新加坡') {
       selectedCurrency = LH.logic.normalizeCurrency(rec.currency || 'SGD');
     } else {
       selectedCurrency = LH.logic.REGION_CURRENCY_MAP[regionMode] || 'OTHER';
@@ -299,7 +317,7 @@
       listEl.innerHTML =
         '<div class="empty-box">' +
           '<div class="empty-title">还没有购物比价记录</div>' +
-          '<div class="empty-sub">支持新加坡、马来西亚、中国、欧洲、英国、美国及其他地区，自动按 SGD / MYR 单价排序找出最便宜！</div>' +
+          '<div class="empty-sub">支持新加坡、马来西亚、中国、欧盟、英国、美国及其他地区，自动按 SGD / MYR 单价排序找出最便宜！</div>' +
         '</div>';
       return;
     }
@@ -326,6 +344,11 @@
                     origStr =
                       '原价 ' + esc(rec.customCurrencyLabel || 'Other') + ' ' + Number(rec.price).toFixed(2) +
                       '（1 SGD = ' + esc(rec.customExchangeRatePerSgd || '-') + '，约 ' + esc(dispCur) + ' ' + rec.priceInDisplay.toFixed(2) + '）';
+                  } else if (LH.logic.isForeignToSgdRate(rec.currency)) {
+                    const rVal = rates[rec.currency] || LH.logic.DEFAULT_EXCHANGE_RATES[rec.currency];
+                    origStr =
+                      '原价 ' + esc(rec.currency) + ' ' + Number(rec.price).toFixed(2) +
+                      '（1 ' + esc(rec.currency) + ' = ' + esc(rVal) + ' SGD，约 ' + esc(dispCur) + ' ' + rec.priceInDisplay.toFixed(2) + '）';
                   } else {
                     origStr =
                       '原价 ' + esc(rec.currency) + ' ' + Number(rec.price).toFixed(2) +
@@ -973,7 +996,7 @@
             : prev.customRegions;
 
         const nextRates = Object.assign({}, prev.exchangeRates);
-        if (selectedCurrency !== 'SGD' && selectedCurrency !== 'OTHER') {
+        if (selectedCurrency !== 'SGD') {
           nextRates[selectedCurrency] = modalRate;
         }
 
@@ -1220,7 +1243,8 @@
       showToast('云端配置已保存在本机');
     });
 
-    $('btn-sync-login').addEventListener('click', async function () {
+    $('sync-auth-logged-out').addEventListener('submit', async function (e) {
+      e.preventDefault();
       LH.sync.saveConfig({
         supabaseUrl: $('sync-sb-url').value,
         supabaseAnonKey: $('sync-sb-key').value
@@ -1499,6 +1523,16 @@
   }
 
   document.addEventListener('DOMContentLoaded', function () {
+    const splash = $('splash-screen');
+    if (splash) {
+      setTimeout(function () {
+        splash.classList.add('fade-out');
+        setTimeout(function () {
+          splash.classList.add('hidden');
+        }, 360);
+      }, 1500);
+    }
+
     appData = LH.storage.loadData();
     bindEvents();
     renderAll();

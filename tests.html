@@ -42,24 +42,24 @@
         if (!cond) throw new Error(msg || 'Assertion failed');
       }
 
-      // 1. Multi-region currency conversions (SGD, MYR, RMB, EUR, GBP, USD, OTHER)
-      test('All preset currencies (SGD, MYR, RMB, EUR, GBP, USD) and OTHER convert accurately to SGD', function () {
-        const rates = { MYR: 3.3, RMB: 5.5, EUR: 0.69, GBP: 0.59, USD: 0.74 };
+      // 1. Multi-region currency conversions (USD/GBP/EUR = SGD multiply; MYR/RMB/OTHER = divide)
+      test('All preset currencies (MYR/RMB divide; USD/GBP/EUR multiply) and OTHER convert accurately to SGD', function () {
+        const rates = { MYR: 3.3, RMB: 5.5, EUR: 1.45, GBP: 1.70, USD: 1.35, OTHER: 115 };
         assert(Math.abs(LH.logic.convertToSgd(33, 'MYR', rates) - 10) < 1e-6, 'MYR');
         assert(Math.abs(LH.logic.convertToSgd(33, 'RM', rates) - 10) < 1e-6, 'legacy RM');
         assert(Math.abs(LH.logic.convertToSgd(55, 'RMB', rates) - 10) < 1e-6, 'RMB');
-        assert(Math.abs(LH.logic.convertToSgd(6.9, 'EUR', rates) - 10) < 1e-6, 'EUR');
-        assert(Math.abs(LH.logic.convertToSgd(5.9, 'GBP', rates) - 10) < 1e-6, 'GBP');
-        assert(Math.abs(LH.logic.convertToSgd(7.4, 'USD', rates) - 10) < 1e-6, 'USD');
+        assert(Math.abs(LH.logic.convertToSgd(10, 'EUR', rates) - 14.5) < 1e-6, '10 EUR * 1.45 = 14.5 SGD');
+        assert(Math.abs(LH.logic.convertToSgd(10, 'GBP', rates) - 17.0) < 1e-6, '10 GBP * 1.70 = 17.0 SGD');
+        assert(Math.abs(LH.logic.convertToSgd(10, 'USD', rates) - 13.5) < 1e-6, '10 USD * 1.35 = 13.5 SGD');
         assert(Math.abs(LH.logic.convertToSgd(1150, 'OTHER', rates, 115) - 10) < 1e-6, 'OTHER');
       });
 
-      // 2. Region -> currency mapping ensures non-SG regions map strictly to their own currency
-      test('REGION_CURRENCY_MAP locks each region to its own currency', function () {
+      // 2. Region -> currency mapping ensures 欧盟 & non-SG regions lock to their own currency
+      test('REGION_CURRENCY_MAP locks each region (including 欧盟) to its own currency', function () {
         assert(LH.logic.REGION_CURRENCY_MAP['新加坡'] === 'SGD', 'SG -> SGD');
         assert(LH.logic.REGION_CURRENCY_MAP['马来西亚'] === 'MYR', 'MY -> MYR');
         assert(LH.logic.REGION_CURRENCY_MAP['中国'] === 'RMB', 'CN -> RMB');
-        assert(LH.logic.REGION_CURRENCY_MAP['欧洲'] === 'EUR', 'EU -> EUR');
+        assert(LH.logic.REGION_CURRENCY_MAP['欧盟'] === 'EUR', 'EU -> EUR');
         assert(LH.logic.REGION_CURRENCY_MAP['英国'] === 'GBP', 'UK -> GBP');
         assert(LH.logic.REGION_CURRENCY_MAP['美国'] === 'USD', 'US -> USD');
         assert(LH.logic.REGION_CURRENCY_MAP['其他'] === 'OTHER', 'Other -> OTHER');
@@ -67,16 +67,18 @@
 
       // 3. Unit price comparison & display in SGD and MYR
       test('buildProductComparisons ranks correctly and converts unit prices between SGD and MYR', function () {
-        const rates = { MYR: 3.3, RMB: 5.5, EUR: 0.69, GBP: 0.59, USD: 0.74 };
+        const rates = { MYR: 3.3, RMB: 5.5, EUR: 1.45, GBP: 1.70, USD: 1.35, OTHER: 1.0 };
         const records = [
           { id: 'sg1', productName: '奶粉', price: 60, currency: 'SGD', quantity: 1, unit: 'kg', region: '新加坡', storeName: 'NTUC', recordedDate: '2026-12-03', createdAt: '1' },
           { id: 'cn1', productName: '奶粉', price: 207, currency: 'RMB', quantity: 1.65, unit: 'kg', region: '中国', storeName: 'Shopee KCL', recordedDate: '2026-12-03', createdAt: '2' },
-          { id: 'my1', productName: '奶粉', price: 165, currency: 'MYR', quantity: 2, unit: 'kg', region: '马来西亚', storeName: 'Lotus’s', recordedDate: '2026-12-03', createdAt: '3' }
+          { id: 'us1', productName: '奶粉', price: 30, currency: 'USD', quantity: 1, unit: 'kg', region: '美国', storeName: 'Amazon', recordedDate: '2026-12-03', createdAt: '3' }
         ];
         const sgdGroups = LH.logic.buildProductComparisons(records, rates, 'SGD');
         const sgdList = sgdGroups[0].unitGroups[0].records;
         assert(sgdList[0].id === 'cn1' && sgdList[0].isCheapest === true, 'CN RMB 207/1.65kg is cheapest');
         assert(Math.abs(sgdList[0].unitPriceDisplay - (207 / 5.5 / 16.5)) < 1e-6, 'SGD per 100g');
+        const usItem = sgdList.find(function (x) { return x.id === 'us1'; });
+        assert(Math.abs(usItem.priceInSgd - 40.5) < 1e-6, '30 USD * 1.35 = 40.50 SGD');
 
         const myrGroups = LH.logic.buildProductComparisons(records, rates, 'MYR');
         const myrList = myrGroups[0].unitGroups[0].records;
@@ -166,10 +168,15 @@
         assert(merged.pantryItems.length === 0, 'Deleted item stays deleted');
       });
 
-      // 10. Storage normalization migrates legacy exchangeRateRmPerSgd and clamps warning days
-      test('storage normalizeData migrates legacy MYR rate and clamps expiryWarningDays', function () {
-        const norm = LH.storage.normalizeData({ exchangeRateRmPerSgd: 3.45, expiryWarningDays: 200 });
+      // 10. Storage normalization migrates legacy rates (<1 USD/GBP/EUR) and clamps warning days
+      test('storage normalizeData migrates legacy MYR & USD/GBP/EUR rates and clamps expiryWarningDays', function () {
+        const norm = LH.storage.normalizeData({
+          exchangeRateRmPerSgd: 3.45,
+          exchangeRates: { MYR: 3.45, RMB: 5.5, EUR: 0.69, GBP: 0.59, USD: 0.74 },
+          expiryWarningDays: 200
+        });
         assert(norm.exchangeRates.MYR === 3.45, 'Migrated MYR rate');
+        assert(norm.exchangeRates.EUR === 1.45 && norm.exchangeRates.GBP === 1.70 && norm.exchangeRates.USD === 1.35, 'Migrated inverted rates');
         assert(norm.expiryWarningDays === 90, 'Clamped 200 -> 90');
       });
 
