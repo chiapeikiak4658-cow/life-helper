@@ -19,21 +19,27 @@
 
   let appData = null;
   let activeTab = 'compare';
+  let swRegistration = null;
 
   // 购物比价状态
   let regionMode = '马来西亚';
-  let selectedCurrency = 'RM';
+  let selectedCurrency = 'MYR';
   let selectedUnit = 'g';
+  let moreRatesOpen = false;
 
   // 先吃清单状态
   let pantryViewMode = 'priority';
   let pantryLocFilter = '全部';
   let selectedPantryLoc = '冷藏';
+  let pantrySortBy = 'expiry';
 
-  // 自订提醒状态
+  // 自订提醒与响铃引擎状态
   let selectedAdvanceMin = 0;
   let remImageDataUrl = '';
   let toastTimer = null;
+  let audioCtx = null;
+  let alarmLoopTimer = null;
+  let activeAlarmReminderId = null;
 
   function $(id) {
     return document.getElementById(id);
@@ -94,7 +100,55 @@
     });
   }
 
-  /* ==================== ① 购物比价渲染与表单 ==================== */
+  /* ==================== ① 购物比价：多地区 + 非新加坡锁定币种 + SGD/MYR 单价 ==================== */
+  function renderCurrencyControl() {
+    const lockedPill = $('currency-locked-pill');
+    const sgChips = $('currency-sg-chips');
+
+    if (regionMode === '新加坡') {
+      lockedPill.classList.add('hidden');
+      sgChips.classList.remove('hidden');
+      sgChips.innerHTML = LH.logic.SUPPORTED_CURRENCIES.map(function (c) {
+        const label = c === 'OTHER' ? 'Other' : c;
+        return (
+          '<button type="button" class="chip-btn' + (selectedCurrency === c ? ' active' : '') + '" data-currency="' + c + '">' +
+            esc(label) +
+          '</button>'
+        );
+      }).join('');
+    } else {
+      sgChips.classList.add('hidden');
+      lockedPill.classList.remove('hidden');
+      const curLabel = selectedCurrency === 'OTHER' ? 'Other' : selectedCurrency;
+      lockedPill.textContent = '🔒 固定货币：' + curLabel + '（' + (regionMode === '其他' ? '其他地区' : regionMode) + '）';
+    }
+
+    const rateBox = $('modal-rate-box');
+    if (selectedCurrency === 'SGD') {
+      rateBox.classList.add('hidden');
+    } else {
+      rateBox.classList.remove('hidden');
+      const unitText = $('modal-rate-unit-text');
+      const otherLabelInput = $('other-currency-label');
+      const rateInput = $('modal-rate-input');
+
+      if (selectedCurrency === 'OTHER') {
+        $('modal-rate-label').textContent = '汇率 (SGD : Other) *';
+        unitText.classList.add('hidden');
+        otherLabelInput.classList.remove('hidden');
+      } else {
+        $('modal-rate-label').textContent = '当前汇率 (1 SGD = ? ' + selectedCurrency + ') *';
+        unitText.textContent = selectedCurrency;
+        unitText.classList.remove('hidden');
+        otherLabelInput.classList.add('hidden');
+        const curRate = (appData.exchangeRates && appData.exchangeRates[selectedCurrency]) || LH.logic.DEFAULT_EXCHANGE_RATES[selectedCurrency];
+        if (curRate && document.activeElement !== rateInput) {
+          rateInput.value = String(curRate);
+        }
+      }
+    }
+  }
+
   function setPriceModalRegionMode(mode) {
     regionMode = mode;
     document.querySelectorAll('[data-region-mode]').forEach(function (btn) {
@@ -102,18 +156,13 @@
     });
     $('custom-region-wrap').classList.toggle('hidden', mode !== '其他');
 
-    if (mode === '新加坡') setPriceModalCurrency('SGD');
-    else if (mode === '马来西亚') setPriceModalCurrency('RM');
-    else setPriceModalCurrency('OTHER');
-  }
-
-  function setPriceModalCurrency(cur) {
-    selectedCurrency = cur;
-    document.querySelectorAll('[data-currency]').forEach(function (btn) {
-      btn.classList.toggle('active', btn.getAttribute('data-currency') === cur);
-    });
-    const showOther = regionMode === '其他' || cur === 'OTHER';
-    $('other-rate-box').classList.toggle('hidden', !showOther);
+    // 除了新加坡以外，一律强制锁定为该地区对应货币
+    const mapped = LH.logic.REGION_CURRENCY_MAP[mode] || 'OTHER';
+    selectedCurrency = mapped;
+    if (mapped === 'OTHER') {
+      $('modal-rate-input').value = '';
+    }
+    renderCurrencyControl();
   }
 
   function renderUnitChips() {
@@ -153,7 +202,7 @@
     $('price-qty').value = '';
     $('price-store').value = '';
     $('price-custom-region').value = '';
-    $('other-rate-input').value = '';
+    $('modal-rate-input').value = '';
     $('other-currency-label').value = '';
     selectedUnit = 'g';
     setPriceModalRegionMode('马来西亚');
@@ -173,27 +222,50 @@
     $('price-store').value = rec.storeName || '';
     selectedUnit = rec.unit || 'g';
 
-    if (rec.region === '新加坡' || rec.region === '马来西亚') {
+    if (rec.region === '新加坡' || LH.logic.PRESET_REGIONS.indexOf(rec.region) !== -1) {
       setPriceModalRegionMode(rec.region);
       $('price-custom-region').value = '';
     } else {
       setPriceModalRegionMode('其他');
       $('price-custom-region').value = rec.region || '';
     }
-    setPriceModalCurrency(rec.currency || 'RM');
-    $('other-rate-input').value = rec.customExchangeRatePerSgd ? String(rec.customExchangeRatePerSgd) : '';
-    $('other-currency-label').value =
-      rec.customCurrencyLabel && rec.customCurrencyLabel !== 'Other' ? rec.customCurrencyLabel : '';
+
+    if (rec.region === '新加坡') {
+      selectedCurrency = LH.logic.normalizeCurrency(rec.currency || 'SGD');
+    } else {
+      selectedCurrency = LH.logic.REGION_CURRENCY_MAP[regionMode] || 'OTHER';
+    }
+
+    if (selectedCurrency === 'OTHER') {
+      $('modal-rate-input').value = rec.customExchangeRatePerSgd ? String(rec.customExchangeRatePerSgd) : '';
+      $('other-currency-label').value =
+        rec.customCurrencyLabel && rec.customCurrencyLabel !== 'Other' ? rec.customCurrencyLabel : '';
+    }
+
+    renderCurrencyControl();
     renderUnitChips();
     renderCustomRegionChips();
     openModal('modal-price');
   }
 
   function renderCompare() {
-    const rmInput = $('rm-rate-input');
-    if (document.activeElement !== rmInput) {
-      rmInput.value = String(appData.exchangeRateRmPerSgd || 3.3);
+    const rates = LH.logic.normalizeExchangeRates(appData.exchangeRates || appData.exchangeRateRmPerSgd);
+    const myrInput = $('rate-myr-input');
+    if (document.activeElement !== myrInput) {
+      myrInput.value = String(rates.MYR);
     }
+
+    document.querySelectorAll('[data-rate-cur]').forEach(function (inp) {
+      const cur = inp.getAttribute('data-rate-cur');
+      if (document.activeElement !== inp && rates[cur] !== undefined) {
+        inp.value = String(rates[cur]);
+      }
+    });
+
+    const dispCur = appData.displayUnitCurrency === 'MYR' ? 'MYR' : 'SGD';
+    document.querySelectorAll('[data-disp-cur]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-disp-cur') === dispCur);
+    });
 
     const savedNames = LH.logic.getSavedProductNames(appData.priceRecords);
     const chipsEl = $('saved-products-chips');
@@ -208,7 +280,7 @@
     }
 
     const q = ($('compare-search').value || '').trim().toLowerCase();
-    let groups = LH.logic.buildProductComparisons(appData.priceRecords, appData.exchangeRateRmPerSgd);
+    let groups = LH.logic.buildProductComparisons(appData.priceRecords, rates, dispCur);
     if (q) {
       groups = groups.filter(function (g) {
         return (
@@ -227,7 +299,7 @@
       listEl.innerHTML =
         '<div class="empty-box">' +
           '<div class="empty-title">还没有购物比价记录</div>' +
-          '<div class="empty-sub">点击右上角「＋ 记一笔」，记录不同地区或超市的价格，自动换算 SGD 单价找出最便宜的一家。</div>' +
+          '<div class="empty-sub">支持新加坡、马来西亚、中国、欧洲、英国、美国及其他地区，自动按 SGD / MYR 单价排序找出最便宜！</div>' +
         '</div>';
       return;
     }
@@ -245,17 +317,19 @@
           group.unitGroups.map(function (ug) {
             return (
               '<div>' +
-                '<div class="unit-group-title">按 ' + esc(ug.unitBaseLabel) + ' 比较（SGD）</div>' +
+                '<div class="unit-group-title">按 ' + esc(ug.unitBaseLabel) + ' 比较（' + esc(dispCur) + '）</div>' +
                 ug.records.map(function (rec) {
                   let origStr = '';
-                  if (rec.currency === 'SGD') {
-                    origStr = '原价 SGD ' + Number(rec.price).toFixed(2);
+                  if (rec.currency === dispCur) {
+                    origStr = '原价 ' + esc(dispCur) + ' ' + Number(rec.price).toFixed(2);
                   } else if (rec.currency === 'OTHER') {
                     origStr =
                       '原价 ' + esc(rec.customCurrencyLabel || 'Other') + ' ' + Number(rec.price).toFixed(2) +
-                      '（1 SGD = ' + esc(rec.customExchangeRatePerSgd || '-') + '，约 SGD ' + rec.priceInSgd.toFixed(2) + '）';
+                      '（1 SGD = ' + esc(rec.customExchangeRatePerSgd || '-') + '，约 ' + esc(dispCur) + ' ' + rec.priceInDisplay.toFixed(2) + '）';
                   } else {
-                    origStr = '原价 RM ' + Number(rec.price).toFixed(2) + '（约 SGD ' + rec.priceInSgd.toFixed(2) + '）';
+                    origStr =
+                      '原价 ' + esc(rec.currency) + ' ' + Number(rec.price).toFixed(2) +
+                      '（约 ' + esc(dispCur) + ' ' + rec.priceInDisplay.toFixed(2) + '）';
                   }
                   return (
                     '<div class="price-row' + (rec.isCheapest ? ' cheapest' : '') + '">' +
@@ -271,7 +345,7 @@
                       '</div>' +
                       '<div class="price-col">' +
                         '<div>' +
-                          '<div class="unit-price">SGD ' + rec.unitPriceSgd.toFixed(2) + '</div>' +
+                          '<div class="unit-price">' + esc(dispCur) + ' ' + rec.unitPriceDisplay.toFixed(2) + '</div>' +
                           '<div style="font-size:11px;color:var(--text-muted);">' + esc(rec.unitBaseLabel) + '</div>' +
                         '</div>' +
                         '<div style="display:flex;gap:8px;margin-top:6px;">' +
@@ -290,7 +364,7 @@
     }).join('');
   }
 
-  /* ==================== ② 冰箱零食先吃清单渲染与表单 ==================== */
+  /* ==================== ② 冰箱零食先吃清单（1-90天可选 + 已过期全红高亮） ==================== */
   function getAllPantryLocations() {
     return Array.from(new Set(LH.logic.DEFAULT_PANTRY_LOCATIONS.concat(appData.customPantryLocations || [])));
   }
@@ -343,8 +417,8 @@
       '<div class="card pantry-card' + cls + '">' +
         '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
           '<div>' +
-            '<strong style="font-size:15.5px;">' + esc(item.name) + '</strong>' +
-            '<div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">位置：' + esc(item.location) + ' · 数量：' + esc(item.quantity) + ' · 到期：' + esc(item.expiryDate) + '</div>' +
+            '<strong class="pantry-item-name" style="font-size:15.5px;">' + (isExp ? '🚨 ' : '') + esc(item.name) + '</strong>' +
+            '<div style="font-size:12.5px;color:' + (isExp ? '#b91c1c' : 'var(--text-secondary)') + ';margin-top:3px;">位置：' + esc(item.location) + ' · 数量：' + esc(item.quantity) + ' · 到期：' + esc(item.expiryDate) + '</div>' +
           '</div>' +
           '<span class="badge ' + badgeCls + '">' + esc(LH.logic.formatExpiryCountdown(item.daysUntilExpiry)) + '</span>' +
         '</div>' +
@@ -358,8 +432,20 @@
   }
 
   function renderPantry() {
-    const warnDays = appData.expiryWarningDays || 3;
-    const res = LH.logic.evaluatePantryItems(appData.pantryItems, warnDays);
+    const warnDays = LH.logic.clampWarningDays(appData.expiryWarningDays || 3);
+    const warnInput = $('pantry-warn-days-input');
+    if (document.activeElement !== warnInput) {
+      warnInput.value = String(warnDays);
+    }
+    document.querySelectorAll('[data-warn-preset]').forEach(function (btn) {
+      btn.classList.toggle('active', Number(btn.getAttribute('data-warn-preset')) === warnDays);
+    });
+
+    const res = LH.logic.evaluatePantryItems(appData.pantryItems, warnDays, undefined, pantrySortBy);
+
+    document.querySelectorAll('[data-pantry-sort]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-pantry-sort') === pantrySortBy);
+    });
 
     $('pantry-mode-priority').textContent = '先吃首页 (' + (res.expired.length + res.expiringSoon.length) + ')';
     $('pantry-mode-all').textContent = '完整库存 (' + res.allSorted.length + ')';
@@ -387,13 +473,13 @@
         listEl.innerHTML =
           '<div class="empty-box">' +
             '<div class="empty-title">太棒了！目前没有过期或 ' + warnDays + ' 天内到期的食品</div>' +
-            '<div class="empty-sub">首页只显示已过期和快到期食品。想查看全部库存可切换上方「完整库存」。</div>' +
+            '<div class="empty-sub">可在上方选择 1–90 天预警范围，或切换「完整库存」查看所有食品。</div>' +
           '</div>';
         return;
       }
       let html = '';
       if (res.expired.length) {
-        html += '<div class="section-label" style="color:var(--danger);">🚨 已过期（' + res.expired.length + ' 项 · 请尽快处理）</div>';
+        html += '<div class="section-label" style="color:#dc2626;">🚨 已过期（' + res.expired.length + ' 项 · 红色标示请尽快处理）</div>';
         html += res.expired.map(renderPantryItemCard).join('');
       }
       if (res.expiringSoon.length) {
@@ -419,7 +505,167 @@
     listEl.innerHTML = filtered.map(renderPantryItemCard).join('');
   }
 
-  /* ==================== ③ 自订提醒渲染与日历闹钟 ==================== */
+  /* ==================== ③ 自订提醒：响铃 + 页面弹窗 + SW 通知 + Google 日历（无 .ics） ==================== */
+  function unlockAudioContext() {
+    try {
+      const AC = global.AudioContext || global.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function playChimeOnce() {
+    try {
+      unlockAudioContext();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      [660, 880, 1046].forEach(function (freq, idx) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.16);
+        gain.gain.exponentialRampToValueAtTime(0.28, now + idx * 0.16 + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.38);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + idx * 0.16);
+        osc.stop(now + idx * 0.16 + 0.4);
+      });
+    } catch (e) {
+      // ignore audio blocks
+    }
+  }
+
+  function startAlarmSoundLoop() {
+    stopAlarmSoundLoop();
+    playChimeOnce();
+    if (navigator.vibrate) {
+      try { navigator.vibrate([250, 120, 250, 120, 250]); } catch (e) {}
+    }
+    alarmLoopTimer = setInterval(function () {
+      playChimeOnce();
+      if (navigator.vibrate) {
+        try { navigator.vibrate([250, 120, 250]); } catch (e) {}
+      }
+    }, 3000);
+  }
+
+  function stopAlarmSoundLoop() {
+    if (alarmLoopTimer) {
+      clearInterval(alarmLoopTimer);
+      alarmLoopTimer = null;
+    }
+    if (navigator.vibrate) {
+      try { navigator.vibrate(0); } catch (e) {}
+    }
+  }
+
+  function showSystemNotification(title, body, reminderId) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const options = {
+      body: body || '你有一条提醒时间到了',
+      icon: './icons/icon-192.png?v=2',
+      badge: './icons/icon-192.png?v=2',
+      vibrate: [250, 120, 250, 120, 250],
+      tag: 'lh-rem-' + (reminderId || 'test'),
+      renotify: true,
+      requireInteraction: true,
+      data: { reminderId: reminderId || '' }
+    };
+
+    if (swRegistration && typeof swRegistration.showNotification === 'function') {
+      swRegistration.showNotification(title, options).catch(function () {
+        try { new Notification(title, options); } catch (e) {}
+      });
+    } else if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready
+        .then(function (reg) {
+          if (reg && typeof reg.showNotification === 'function') {
+            return reg.showNotification(title, options);
+          }
+          new Notification(title, options);
+        })
+        .catch(function () {
+          try { new Notification(title, options); } catch (e) {}
+        });
+    } else {
+      try { new Notification(title, options); } catch (e) {}
+    }
+  }
+
+  function showAlarmPopout(rem, isAdvance, isTest) {
+    activeAlarmReminderId = isTest ? null : rem.id;
+    $('alarm-pop-heading').textContent = isTest
+      ? '测试响铃与弹窗成功！'
+      : (isAdvance ? '提前提醒时间到！' : '提醒时间到！');
+
+    const safeUrl = rem.attachmentUrl
+      ? (/^https?:\/\//i.test(rem.attachmentUrl) ? rem.attachmentUrl : 'https://' + rem.attachmentUrl)
+      : '';
+
+    $('alarm-pop-body').innerHTML =
+      '<h3 style="margin:0;font-size:18px;">' + esc(rem.title) + '</h3>' +
+      (rem.body ? '<div class="card" style="background:var(--subtle);box-shadow:none;">' + esc(rem.body).replace(/\n/g, '<br>') + '</div>' : '') +
+      (rem.attachmentImageUri ? '<img src="' + esc(rem.attachmentImageUri) + '" class="preview-img" alt="提醒截图" />' : '') +
+      (safeUrl ? '<a class="btn btn-secondary btn-block" href="' + esc(safeUrl) + '" target="_blank" rel="noopener">🔗 打开附带链接</a>' : '') +
+      (isTest
+        ? '<button type="button" class="btn btn-primary btn-block" id="btn-alarm-dismiss">知道了，停止响铃</button>'
+        : '<div class="row-2">' +
+            '<button type="button" class="btn btn-outline" id="btn-alarm-snooze">⏰ 5 分钟后再响</button>' +
+            '<button type="button" class="btn btn-primary" id="btn-alarm-complete">✅ 知道了 / 完成</button>' +
+          '</div>');
+
+    openModal('modal-alarm-popout');
+    startAlarmSoundLoop();
+  }
+
+  function fireReminderAlert(rem, isAdvance) {
+    const prefix = isAdvance ? '【提前提醒】' : '⏰ ';
+    showSystemNotification(prefix + rem.title, rem.body || '牛牛生活小管家提醒你', rem.id);
+    showAlarmPopout(rem, isAdvance, false);
+  }
+
+  function checkDueReminders() {
+    if (!appData || !Array.isArray(appData.reminders)) return;
+    const nowMs = Date.now();
+    let changed = false;
+
+    const nextReminders = appData.reminders.map(function (rem) {
+      if (rem.completed) return rem;
+      const triggerMs = new Date(rem.triggerAtISO).getTime();
+      if (!Number.isFinite(triggerMs)) return rem;
+
+      let updated = rem;
+      const advMin = Number(rem.advanceMinutes) || 0;
+      if (advMin > 0 && !rem.notifiedAdvanceAt) {
+        const advMs = triggerMs - advMin * 60 * 1000;
+        if (nowMs >= advMs && nowMs < triggerMs && nowMs - advMs < 12 * 3600 * 1000) {
+          fireReminderAlert(rem, true);
+          updated = Object.assign({}, updated, { notifiedAdvanceAt: new Date().toISOString() });
+          changed = true;
+        }
+      }
+
+      if (!updated.notifiedOnTimeAt && nowMs >= triggerMs && nowMs - triggerMs < 12 * 3600 * 1000) {
+        fireReminderAlert(updated, false);
+        updated = Object.assign({}, updated, { notifiedOnTimeAt: new Date().toISOString() });
+        changed = true;
+      }
+
+      return updated;
+    });
+
+    if (changed) {
+      appData = Object.assign({}, appData, { reminders: nextReminders });
+      LH.storage.saveData(appData);
+      renderReminders();
+    }
+  }
+
   function renderAdvanceChips() {
     $('rem-advance-chips').innerHTML = ADVANCE_OPTIONS.map(function (opt) {
       return (
@@ -447,7 +693,7 @@
     $('reminder-modal-title').textContent = '新建自订提醒';
     $('rem-title').value = '';
     $('rem-body').value = '';
-    const d = new Date(Date.now() + 30 * 60 * 1000);
+    const d = new Date(Date.now() + 5 * 60 * 1000);
     d.setSeconds(0, 0);
     $('rem-date').value = LH.logic.formatLocalDate(d);
     $('rem-time').value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -486,24 +732,6 @@
     openModal('modal-reminder');
   }
 
-  function downloadReminderIcs(id) {
-    const rem = appData.reminders.find(function (r) { return r.id === id; });
-    if (!rem) return;
-    const ics = LH.logic.buildReminderIcs(rem);
-    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = (rem.title || 'reminder').replace(/[\\/:*?"<>|]/g, '_') + '.ics';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () {
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }, 100);
-    showToast('已生成日历提醒 (.ics)，打开即可导入手机日历锁屏响铃！');
-  }
-
   function openReminderDetail(id) {
     const rem = appData.reminders.find(function (r) { return r.id === id; });
     if (!rem) return;
@@ -520,10 +748,7 @@
       (rem.body ? '<div class="card" style="background:var(--subtle);box-shadow:none;">' + esc(rem.body).replace(/\n/g, '<br>') + '</div>' : '') +
       (rem.attachmentImageUri ? '<img src="' + esc(rem.attachmentImageUri) + '" class="preview-img" alt="提醒截图" />' : '') +
       (safeUrl ? '<a class="btn btn-secondary btn-block" href="' + esc(safeUrl) + '" target="_blank" rel="noopener">🔗 打开附带链接</a>' : '') +
-      '<div class="row-2">' +
-        '<button type="button" class="btn btn-primary btn-sm" data-rem-ics="' + esc(rem.id) + '">📅 加入手机日历</button>' +
-        '<a class="btn btn-outline btn-sm" href="' + esc(gCalUrl) + '" target="_blank" rel="noopener">🗓 Google 日历</a>' +
-      '</div>' +
+      '<a class="btn btn-secondary btn-block" href="' + esc(gCalUrl) + '" target="_blank" rel="noopener">🗓 加到 Google 日历（锁屏离线准时响）</a>' +
       '<div class="row-2">' +
         '<button type="button" class="btn btn-outline btn-sm" data-rem-edit="' + esc(rem.id) + '">✏ 修改时间/内容</button>' +
         '<button type="button" class="btn btn-danger btn-sm" data-rem-del="' + esc(rem.id) + '">删除提醒</button>' +
@@ -533,13 +758,23 @@
 
   function renderReminders() {
     const notifBtn = $('btn-req-web-notif');
-    if (typeof Notification !== 'undefined') {
-      if (Notification.permission === 'granted') {
-        notifBtn.classList.add('hidden');
-      } else {
-        notifBtn.classList.remove('hidden');
-        notifBtn.textContent = Notification.permission === 'denied' ? '通知权限被拒' : '开启网页通知';
-      }
+    const permText = $('reminder-perm-text');
+    const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+
+    if (perm === 'granted') {
+      notifBtn.classList.add('hidden');
+      permText.textContent = '🔔 通知权限已开启：到点会自动响铃 + 弹窗 + 手机通知（App 完全划掉时可用各条的 Google 日历兜底）。';
+    } else if (perm === 'denied') {
+      notifBtn.classList.remove('hidden');
+      notifBtn.textContent = '权限被拒（去浏览器设置开启）';
+      permText.textContent = '⚠️ 未开启手机通知权限，系统通知不会弹出（仅 App 打开时能页面响铃弹窗）。';
+    } else if (perm === 'unsupported') {
+      notifBtn.classList.add('hidden');
+      permText.textContent = '🔔 到点支持页面响铃弹窗；如关闭网页需要锁屏通知，可点每条的「🗓 Google 日历」。';
+    } else {
+      notifBtn.classList.remove('hidden');
+      notifBtn.textContent = '开启通知权限';
+      permText.textContent = '⚠️ 尚未开启手机通知权限：请点下方开启权限并测试响铃弹窗。';
     }
 
     const sorted = (appData.reminders || []).slice().sort(function (a, b) {
@@ -554,18 +789,28 @@
       listEl.innerHTML =
         '<div class="empty-box">' +
           '<div class="empty-title">还没有自订提醒</div>' +
-          '<div class="empty-sub">例如：「周六 10:00：记得带宝宝的备用衣服」。支持附截图或链接，一键加入手机自带日历锁屏准时响。</div>' +
+          '<div class="empty-sub">到点自动响铃 + 页面弹窗 + 手机通知；也可一键加入 Google 日历实现关掉网页后的锁屏闹钟。</div>' +
         '</div>';
       return;
     }
 
     listEl.innerHTML = sorted.map(function (rem) {
+      const gCalUrl = LH.logic.buildGoogleCalendarUrl(rem);
       const hasAttach = [rem.attachmentImageUri ? '截图' : '', rem.attachmentUrl ? '链接' : ''].filter(Boolean).join(' + ');
+      let statusBadge = '<span class="badge badge-soon">待响铃</span>';
+      if (rem.completed) {
+        statusBadge = '<span class="badge badge-fresh">已完成</span>';
+      } else if (rem.notifiedOnTimeAt) {
+        statusBadge = '<span class="badge badge-fresh">已提醒</span>';
+      } else if (perm !== 'granted') {
+        statusBadge = '<span class="badge badge-expired">仅页内响铃</span>';
+      }
+
       return (
         '<div class="card reminder-card' + (rem.completed ? ' completed' : '') + '" data-rem-open="' + esc(rem.id) + '">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
             '<strong class="rem-title" style="font-size:15.5px;">' + esc(rem.title) + '</strong>' +
-            '<span class="badge ' + (rem.completed ? 'badge-fresh' : 'badge-soon') + '">' + (rem.completed ? '已完成' : '待提醒') + '</span>' +
+            statusBadge +
           '</div>' +
           (rem.body ? '<div style="font-size:13px;color:var(--text-secondary);">' + esc(rem.body) + '</div>' : '') +
           '<div style="font-size:12.5px;font-weight:700;color:var(--primary);">🕒 ' + esc(formatDisplayDateTime(rem.triggerAtISO)) +
@@ -573,7 +818,7 @@
           '</div>' +
           (hasAttach ? '<div style="font-size:12px;color:var(--text-muted);">📎 已附带：' + esc(hasAttach) + '</div>' : '') +
           '<div class="rem-actions">' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-rem-ics="' + esc(rem.id) + '">📅 加手机日历</button>' +
+            '<a class="btn btn-secondary btn-xs" href="' + esc(gCalUrl) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">🗓 Google 日历</a>' +
             '<button type="button" class="btn btn-outline btn-xs" data-rem-toggle="' + esc(rem.id) + '">' + (rem.completed ? '↩ 恢复' : '✅ 完成') + '</button>' +
             '<button type="button" class="btn btn-outline btn-xs" data-rem-edit="' + esc(rem.id) + '">✏ 编辑</button>' +
             '<button type="button" class="btn btn-danger-soft btn-xs" data-rem-del="' + esc(rem.id) + '">删除</button>' +
@@ -638,6 +883,8 @@
 
   /* ==================== 事件绑定 ==================== */
   function bindEvents() {
+    document.addEventListener('pointerdown', unlockAudioContext, { once: true });
+
     document.querySelectorAll('.nav-tab').forEach(function (btn) {
       btn.addEventListener('click', function () {
         switchTab(btn.getAttribute('data-tab'));
@@ -651,19 +898,45 @@
     });
     document.querySelectorAll('.modal-backdrop').forEach(function (bg) {
       bg.addEventListener('click', function (e) {
-        if (e.target === bg) bg.classList.remove('open');
+        if (e.target === bg && bg.id !== 'modal-alarm-popout') {
+          bg.classList.remove('open');
+        }
       });
     });
 
     // ① 购物比价事件
-    $('rm-rate-input').addEventListener('input', function () {
-      const val = Number($('rm-rate-input').value);
+    $('btn-toggle-more-rates').addEventListener('click', function () {
+      moreRatesOpen = !moreRatesOpen;
+      $('more-rates-grid').classList.toggle('hidden', !moreRatesOpen);
+    });
+
+    $('rate-myr-input').addEventListener('input', function () {
+      const val = Number($('rate-myr-input').value);
       if (Number.isFinite(val) && val > 0) {
         mutateData(function (prev) {
-          return Object.assign({}, prev, { exchangeRateRmPerSgd: val });
+          const nextRates = Object.assign({}, prev.exchangeRates, { MYR: val });
+          return Object.assign({}, prev, {
+            exchangeRateRmPerSgd: val,
+            exchangeRates: nextRates
+          });
         });
       }
     });
+
+    document.querySelectorAll('[data-rate-cur]').forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        const cur = inp.getAttribute('data-rate-cur');
+        const val = Number(inp.value);
+        if (Number.isFinite(val) && val > 0) {
+          mutateData(function (prev) {
+            const nextRates = Object.assign({}, prev.exchangeRates);
+            nextRates[cur] = val;
+            return Object.assign({}, prev, { exchangeRates: nextRates });
+          });
+        }
+      });
+    });
+
     $('compare-search').addEventListener('input', renderCompare);
     $('btn-open-add-price').addEventListener('click', function () {
       openAddPriceModal();
@@ -678,14 +951,14 @@
       const price = Number($('price-amount').value);
       const quantity = Number($('price-qty').value);
       const resolvedRegion = regionMode === '其他' ? $('price-custom-region').value.trim() : regionMode;
-      const otherRate = Number($('other-rate-input').value);
+      const modalRate = Number($('modal-rate-input').value);
       const otherLabel = $('other-currency-label').value.trim() || 'Other';
 
       if (!productName) return showToast('请填写商品名');
       if (regionMode === '其他' && !resolvedRegion) return showToast('请填写其他地点名称');
       if (!Number.isFinite(price) || price <= 0) return showToast('请输入大于 0 的价格');
-      if (selectedCurrency === 'OTHER' && (!Number.isFinite(otherRate) || otherRate <= 0)) {
-        return showToast('请输入大于 0 的 SGD : Other 汇率');
+      if (selectedCurrency !== 'SGD' && (!Number.isFinite(modalRate) || modalRate <= 0)) {
+        return showToast('请输入大于 0 的汇率');
       }
       if (!Number.isFinite(quantity) || quantity <= 0) return showToast('请输入大于 0 的数量');
       if (!storeName) return showToast('请填写店名');
@@ -699,6 +972,11 @@
             ? prev.customRegions.concat([resolvedRegion])
             : prev.customRegions;
 
+        const nextRates = Object.assign({}, prev.exchangeRates);
+        if (selectedCurrency !== 'SGD' && selectedCurrency !== 'OTHER') {
+          nextRates[selectedCurrency] = modalRate;
+        }
+
         const nextRecords = editId
           ? prev.priceRecords.map(function (r) {
               if (r.id !== editId) return r;
@@ -708,7 +986,7 @@
                 price: price,
                 currency: selectedCurrency,
                 customCurrencyLabel: selectedCurrency === 'OTHER' ? otherLabel : undefined,
-                customExchangeRatePerSgd: selectedCurrency === 'OTHER' ? otherRate : undefined,
+                customExchangeRatePerSgd: selectedCurrency === 'OTHER' ? modalRate : undefined,
                 quantity: quantity,
                 unit: selectedUnit,
                 region: resolvedRegion,
@@ -725,7 +1003,7 @@
                 price: price,
                 currency: selectedCurrency,
                 customCurrencyLabel: selectedCurrency === 'OTHER' ? otherLabel : undefined,
-                customExchangeRatePerSgd: selectedCurrency === 'OTHER' ? otherRate : undefined,
+                customExchangeRatePerSgd: selectedCurrency === 'OTHER' ? modalRate : undefined,
                 quantity: quantity,
                 unit: selectedUnit,
                 region: resolvedRegion,
@@ -737,6 +1015,8 @@
             ].concat(prev.priceRecords);
 
         return Object.assign({}, prev, {
+          exchangeRateRmPerSgd: nextRates.MYR,
+          exchangeRates: nextRates,
           customRegions: nextCustomRegions,
           priceRecords: nextRecords
         });
@@ -756,6 +1036,14 @@
       renderPantry();
     });
     $('btn-open-add-pantry').addEventListener('click', openAddPantryModal);
+
+    $('pantry-warn-days-input').addEventListener('change', function () {
+      const clamped = LH.logic.clampWarningDays($('pantry-warn-days-input').value);
+      $('pantry-warn-days-input').value = String(clamped);
+      mutateData(function (prev) {
+        return Object.assign({}, prev, { expiryWarningDays: clamped });
+      });
+    });
 
     $('btn-add-pantry-loc').addEventListener('click', function () {
       const val = $('pantry-custom-loc').value.trim();
@@ -811,21 +1099,33 @@
       showToast(editId ? '食品已更新' : '已加入冰箱清单');
     });
 
-    // ③ 自订提醒事件
+    // ③ 自订提醒与响铃弹窗事件
     $('btn-open-add-reminder').addEventListener('click', openAddReminderModal);
 
     $('btn-req-web-notif').addEventListener('click', async function () {
       if (typeof Notification === 'undefined') {
-        showToast('当前浏览器不支持网页通知，请使用「加入手机日历」');
+        showToast('当前浏览器不支持系统通知，请使用 Google 日历或保持页内响铃');
         return;
       }
       const perm = await Notification.requestPermission();
       renderReminders();
       if (perm !== 'granted') {
-        showToast('未开启网页通知权限，未设定网页提醒');
+        showToast('通知权限未开启（如之前点过拒绝，请点网址栏左侧图标允许通知）');
       } else {
-        showToast('已开启网页通知（建议同时加入手机日历确保锁屏准时响）');
+        showToast('通知权限已开启！点「测试响铃与弹窗」试试看');
       }
+    });
+
+    $('btn-test-alarm').addEventListener('click', function () {
+      unlockAudioContext();
+      const testRem = {
+        id: 'test-alarm',
+        title: '小哞要喝奶（测试响铃）',
+        body: '如果你听到提示音、看到这个弹窗并收到通知，就说明一切正常！',
+        attachmentUrl: ''
+      };
+      showSystemNotification(testRem.title, testRem.body, 'test');
+      showAlarmPopout(testRem, false, true);
     });
 
     $('rem-image-file').addEventListener('change', async function (e) {
@@ -850,6 +1150,7 @@
 
     $('reminder-form').addEventListener('submit', function (e) {
       e.preventDefault();
+      unlockAudioContext();
       const editId = $('rem-edit-id').value;
       const title = $('rem-title').value.trim();
       const body = $('rem-body').value.trim();
@@ -876,6 +1177,8 @@
                 attachmentImageUri: remImageDataUrl || undefined,
                 attachmentUrl: url || undefined,
                 completed: false,
+                notifiedAdvanceAt: undefined,
+                notifiedOnTimeAt: undefined,
                 updatedAt: nowISO
               });
             })
@@ -897,7 +1200,7 @@
       });
 
       closeModal('modal-reminder');
-      showToast(editId ? '提醒已更新' : '提醒已保存，可点「加手机日历」设锁屏闹钟');
+      showToast(editId ? '提醒已更新（旧时间不会再响）' : '已设定提醒，到点会响铃并弹窗');
     });
 
     // ④ 同步与备份事件
@@ -996,12 +1299,68 @@
     document.addEventListener('click', function (e) {
       const btn = e.target.closest('button');
       if (btn) {
+        if (btn.id === 'btn-alarm-dismiss') {
+          stopAlarmSoundLoop();
+          closeModal('modal-alarm-popout');
+          return;
+        }
+        if (btn.id === 'btn-alarm-snooze') {
+          stopAlarmSoundLoop();
+          closeModal('modal-alarm-popout');
+          if (activeAlarmReminderId) {
+            const targetId = activeAlarmReminderId;
+            const nextIso = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+            mutateData(function (prev) {
+              return Object.assign({}, prev, {
+                reminders: prev.reminders.map(function (r) {
+                  if (r.id !== targetId) return r;
+                  return Object.assign({}, r, {
+                    triggerAtISO: nextIso,
+                    notifiedOnTimeAt: undefined,
+                    notifiedAdvanceAt: undefined,
+                    updatedAt: new Date().toISOString()
+                  });
+                })
+              });
+            });
+            showToast('已延后 5 分钟再次提醒');
+          }
+          return;
+        }
+        if (btn.id === 'btn-alarm-complete') {
+          stopAlarmSoundLoop();
+          closeModal('modal-alarm-popout');
+          if (activeAlarmReminderId) {
+            const targetId = activeAlarmReminderId;
+            mutateData(function (prev) {
+              return Object.assign({}, prev, {
+                reminders: prev.reminders.map(function (r) {
+                  if (r.id !== targetId) return r;
+                  return Object.assign({}, r, { completed: true, updatedAt: new Date().toISOString() });
+                })
+              });
+            });
+            showToast('已完成该提醒');
+          }
+          return;
+        }
+
+        if (btn.hasAttribute('data-disp-cur')) {
+          const nextDisp = btn.getAttribute('data-disp-cur') === 'MYR' ? 'MYR' : 'SGD';
+          mutateData(function (prev) {
+            return Object.assign({}, prev, { displayUnitCurrency: nextDisp });
+          });
+          return;
+        }
         if (btn.hasAttribute('data-region-mode')) {
           setPriceModalRegionMode(btn.getAttribute('data-region-mode'));
           return;
         }
         if (btn.hasAttribute('data-currency')) {
-          setPriceModalCurrency(btn.getAttribute('data-currency'));
+          if (regionMode === '新加坡') {
+            selectedCurrency = btn.getAttribute('data-currency');
+            renderCurrencyControl();
+          }
           return;
         }
         if (btn.hasAttribute('data-unit')) {
@@ -1036,8 +1395,20 @@
           showToast('已删除该条比价记录');
           return;
         }
+        if (btn.hasAttribute('data-warn-preset')) {
+          const d = LH.logic.clampWarningDays(btn.getAttribute('data-warn-preset'));
+          mutateData(function (prev) {
+            return Object.assign({}, prev, { expiryWarningDays: d });
+          });
+          return;
+        }
         if (btn.hasAttribute('data-pantry-filter')) {
           pantryLocFilter = btn.getAttribute('data-pantry-filter');
+          renderPantry();
+          return;
+        }
+        if (btn.hasAttribute('data-pantry-sort')) {
+          pantrySortBy = btn.getAttribute('data-pantry-sort') === 'name' ? 'name' : 'expiry';
           renderPantry();
           return;
         }
@@ -1070,20 +1441,24 @@
           renderAdvanceChips();
           return;
         }
-        if (btn.hasAttribute('data-rem-ics')) {
-          e.stopPropagation();
-          downloadReminderIcs(btn.getAttribute('data-rem-ics'));
-          return;
-        }
         if (btn.hasAttribute('data-rem-toggle')) {
           e.stopPropagation();
           const id = btn.getAttribute('data-rem-toggle');
+          if (activeAlarmReminderId === id) {
+            stopAlarmSoundLoop();
+            closeModal('modal-alarm-popout');
+          }
           const nowISO = new Date().toISOString();
           mutateData(function (prev) {
             return Object.assign({}, prev, {
               reminders: prev.reminders.map(function (r) {
                 if (r.id !== id) return r;
-                return Object.assign({}, r, { completed: !r.completed, updatedAt: nowISO });
+                return Object.assign({}, r, {
+                  completed: !r.completed,
+                  notifiedOnTimeAt: undefined,
+                  notifiedAdvanceAt: undefined,
+                  updatedAt: nowISO
+                });
               })
             });
           });
@@ -1097,6 +1472,10 @@
         if (btn.hasAttribute('data-rem-del')) {
           e.stopPropagation();
           const id = btn.getAttribute('data-rem-del');
+          if (activeAlarmReminderId === id) {
+            stopAlarmSoundLoop();
+            closeModal('modal-alarm-popout');
+          }
           const nowISO = new Date().toISOString();
           mutateData(function (prev) {
             const nextDeleted = Object.assign({}, prev.deletedIds);
@@ -1134,9 +1513,35 @@
       }
     );
 
-    // 注册离线 Service Worker（http/https 下生效，file:// 下跳过）
+    // 注册离线 Service Worker，并监听点击通知跳回对应提醒详情
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
-      navigator.serviceWorker.register('./sw.js').catch(function () {});
+      navigator.serviceWorker.register('./sw.js').then(function (reg) {
+        swRegistration = reg;
+      }).catch(function () {});
+
+      navigator.serviceWorker.addEventListener('message', function (event) {
+        if (event.data && event.data.type === 'OPEN_REMINDER' && event.data.reminderId) {
+          switchTab('reminders');
+          openReminderDetail(event.data.reminderId);
+        }
+      });
     }
+
+    // 检查是否通过点击通知启动带 ?openReminder=
+    const params = new URLSearchParams(location.search);
+    const openId = params.get('openReminder');
+    if (openId) {
+      switchTab('reminders');
+      openReminderDetail(openId);
+    }
+
+    // 每秒检测一次到点提醒 + 切回前台立刻检测
+    checkDueReminders();
+    setInterval(checkDueReminders, 1000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') {
+        checkDueReminders();
+      }
+    });
   });
 })(window);

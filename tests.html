@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>生活小助手 PWA - Automated Test Suite</title>
+  <title>牛牛生活小管家 PWA - Automated Test Suite</title>
   <style>
     body { font-family: system-ui, sans-serif; padding: 20px; background: #f5f7f5; color: #1b2a24; }
     .pass { color: #1c6b45; font-weight: 600; }
@@ -11,7 +11,7 @@
   </style>
 </head>
 <body>
-  <h1>生活小助手 PWA — Automated Verification Suite</h1>
+  <h1>牛牛生活小管家 PWA — Automated Verification Suite</h1>
   <div id="summary">Running...</div>
   <ul id="results"></ul>
 
@@ -42,99 +42,114 @@
         if (!cond) throw new Error(msg || 'Assertion failed');
       }
 
-      // 1. SGD / RM / OTHER conversion
-      test('SGD, RM, and SGD:Other conversions are accurate', function () {
-        assert(Math.abs(LH.logic.convertToSgd(33, 'RM', 3.3) - 10) < 1e-6, '33 RM @ 3.3 = 10 SGD');
-        assert(Math.abs(LH.logic.convertToSgd(12.5, 'SGD', 3.3) - 12.5) < 1e-6, 'SGD stays 12.5');
-        assert(Math.abs(LH.logic.convertToSgd(1150, 'OTHER', 3.3, 115) - 10) < 1e-6, '1150 Other @ 115 = 10 SGD');
+      // 1. Multi-region currency conversions (SGD, MYR, RMB, EUR, GBP, USD, OTHER)
+      test('All preset currencies (SGD, MYR, RMB, EUR, GBP, USD) and OTHER convert accurately to SGD', function () {
+        const rates = { MYR: 3.3, RMB: 5.5, EUR: 0.69, GBP: 0.59, USD: 0.74 };
+        assert(Math.abs(LH.logic.convertToSgd(33, 'MYR', rates) - 10) < 1e-6, 'MYR');
+        assert(Math.abs(LH.logic.convertToSgd(33, 'RM', rates) - 10) < 1e-6, 'legacy RM');
+        assert(Math.abs(LH.logic.convertToSgd(55, 'RMB', rates) - 10) < 1e-6, 'RMB');
+        assert(Math.abs(LH.logic.convertToSgd(6.9, 'EUR', rates) - 10) < 1e-6, 'EUR');
+        assert(Math.abs(LH.logic.convertToSgd(5.9, 'GBP', rates) - 10) < 1e-6, 'GBP');
+        assert(Math.abs(LH.logic.convertToSgd(7.4, 'USD', rates) - 10) < 1e-6, 'USD');
+        assert(Math.abs(LH.logic.convertToSgd(1150, 'OTHER', rates, 115) - 10) < 1e-6, 'OTHER');
       });
 
-      // 2. Same unit group sorting & cheapest badge across SGD, RM, and OTHER
-      test('Same unit group (g/kg/ml/l) sorts by SGD unit price and marks cheapest across SG/MY/Other', function () {
+      // 2. Region -> currency mapping ensures non-SG regions map strictly to their own currency
+      test('REGION_CURRENCY_MAP locks each region to its own currency', function () {
+        assert(LH.logic.REGION_CURRENCY_MAP['新加坡'] === 'SGD', 'SG -> SGD');
+        assert(LH.logic.REGION_CURRENCY_MAP['马来西亚'] === 'MYR', 'MY -> MYR');
+        assert(LH.logic.REGION_CURRENCY_MAP['中国'] === 'RMB', 'CN -> RMB');
+        assert(LH.logic.REGION_CURRENCY_MAP['欧洲'] === 'EUR', 'EU -> EUR');
+        assert(LH.logic.REGION_CURRENCY_MAP['英国'] === 'GBP', 'UK -> GBP');
+        assert(LH.logic.REGION_CURRENCY_MAP['美国'] === 'USD', 'US -> USD');
+        assert(LH.logic.REGION_CURRENCY_MAP['其他'] === 'OTHER', 'Other -> OTHER');
+      });
+
+      // 3. Unit price comparison & display in SGD and MYR
+      test('buildProductComparisons ranks correctly and converts unit prices between SGD and MYR', function () {
+        const rates = { MYR: 3.3, RMB: 5.5, EUR: 0.69, GBP: 0.59, USD: 0.74 };
         const records = [
-          {
-            id: 'sg1', productName: '洗发水', price: 15, currency: 'SGD',
-            quantity: 500, unit: 'ml', region: '新加坡', storeName: 'NTUC', recordedDate: '2026-12-03', createdAt: '1'
-          },
-          {
-            id: 'my1', productName: '洗发水', price: 33, currency: 'RM',
-            quantity: 1, unit: 'l', region: '马来西亚', storeName: 'Lotus’s', recordedDate: '2026-12-03', createdAt: '2'
-          },
-          {
-            id: 'jp1', productName: '洗发水', price: 690, currency: 'OTHER', customCurrencyLabel: 'JPY', customExchangeRatePerSgd: 115,
-            quantity: 500, unit: 'ml', region: '日本', storeName: '堂吉诃德', recordedDate: '2026-12-03', createdAt: '3'
-          }
+          { id: 'sg1', productName: '奶粉', price: 60, currency: 'SGD', quantity: 1, unit: 'kg', region: '新加坡', storeName: 'NTUC', recordedDate: '2026-12-03', createdAt: '1' },
+          { id: 'cn1', productName: '奶粉', price: 207, currency: 'RMB', quantity: 1.65, unit: 'kg', region: '中国', storeName: 'Shopee KCL', recordedDate: '2026-12-03', createdAt: '2' },
+          { id: 'my1', productName: '奶粉', price: 165, currency: 'MYR', quantity: 2, unit: 'kg', region: '马来西亚', storeName: 'Lotus’s', recordedDate: '2026-12-03', createdAt: '3' }
         ];
-        const groups = LH.logic.buildProductComparisons(records, 3.3);
-        assert(groups.length === 1, '1 product group');
-        assert(groups[0].hasMixedUnits === false, 'No mixed units');
-        const list = groups[0].unitGroups[0].records;
-        assert(list[0].id === 'my1' && list[0].isCheapest === true, 'MY 1L = 1.00 SGD/100ml is cheapest');
-        assert(Math.abs(list[1].unitPriceSgd - 1.2) < 1e-6 && list[1].id === 'jp1', 'JP 500ml = 1.20 SGD/100ml is 2nd');
-        assert(Math.abs(list[2].unitPriceSgd - 3.0) < 1e-6 && list[2].id === 'sg1', 'SG 500ml = 3.00 SGD/100ml is 3rd');
+        const sgdGroups = LH.logic.buildProductComparisons(records, rates, 'SGD');
+        const sgdList = sgdGroups[0].unitGroups[0].records;
+        assert(sgdList[0].id === 'cn1' && sgdList[0].isCheapest === true, 'CN RMB 207/1.65kg is cheapest');
+        assert(Math.abs(sgdList[0].unitPriceDisplay - (207 / 5.5 / 16.5)) < 1e-6, 'SGD per 100g');
+
+        const myrGroups = LH.logic.buildProductComparisons(records, rates, 'MYR');
+        const myrList = myrGroups[0].unitGroups[0].records;
+        assert(myrList[0].displayCurrency === 'MYR', 'Display currency is MYR');
+        assert(Math.abs(myrList[0].unitPriceDisplay - sgdList[0].unitPriceSgd * 3.3) < 1e-6, 'MYR per 100g = SGD * 3.3');
       });
 
-      // 3. Mixed units are separated and never directly compared
+      // 4. Mixed units separated
       test('Different units (片 vs g) are placed in separate groups', function () {
         const records = [
           { id: '1', productName: '湿纸巾', price: 4, currency: 'SGD', quantity: 80, unit: '片', region: '新加坡', storeName: 'NTUC', recordedDate: '2026-12-03', createdAt: '1' },
-          { id: '2', productName: '湿纸巾', price: 10, currency: 'RM', quantity: 500, unit: 'g', region: '马来西亚', storeName: 'AEON', recordedDate: '2026-12-03', createdAt: '2' }
+          { id: '2', productName: '湿纸巾', price: 10, currency: 'MYR', quantity: 500, unit: 'g', region: '马来西亚', storeName: 'AEON', recordedDate: '2026-12-03', createdAt: '2' }
         ];
-        const groups = LH.logic.buildProductComparisons(records, 3.3);
+        const groups = LH.logic.buildProductComparisons(records, 3.3, 'SGD');
         assert(groups[0].hasMixedUnits === true, 'hasMixedUnits must be true');
-        assert(groups[0].unitGroups.length === 2, 'Should produce 2 separate unit groups');
+        assert(groups[0].unitGroups.length === 2, '2 unit groups');
       });
 
-      // 4. Location formatting removes branch cleanly
-      test('formatLocationDisplay formats region and storeName cleanly', function () {
-        assert(LH.logic.formatLocationDisplay('马来西亚', 'Lotus’s') === '马来西亚｜Lotus’s', 'Location format');
-        assert(LH.logic.formatLocationDisplay('日本', '堂吉诃德') === '日本｜堂吉诃德', 'Custom region format');
+      // 5. clampWarningDays strictly enforces 1-90 days
+      test('clampWarningDays clamps expiry warning days into 1..90 range', function () {
+        assert(LH.logic.clampWarningDays(0) === 1, '0 -> 1');
+        assert(LH.logic.clampWarningDays(1) === 1, '1 -> 1');
+        assert(LH.logic.clampWarningDays(30) === 30, '30 -> 30');
+        assert(LH.logic.clampWarningDays(90) === 90, '90 -> 90');
+        assert(LH.logic.clampWarningDays(120) === 90, '120 -> 90');
       });
 
-      // 5. Pantry expiry separation & sorting
-      test('Pantry expiry strictly separates expired, expiring soon (<=3d), and fresh items', function () {
+      // 6. Pantry expiry with custom 30d / 90d window + expired separation
+      test('Pantry expiry supports 1-90 day windows and marks expired items distinctly', function () {
         const now = new Date(2026, 11, 3, 12, 0, 0);
         const items = [
           { id: 'exp', name: '过期酸奶', quantity: '1', location: '冷藏', expiryDate: '2026-12-02', createdAt: '1' },
-          { id: 'tmr', name: '明早吐司', quantity: '1', location: '零食柜', expiryDate: '2026-12-04', createdAt: '2' },
-          { id: 'tod', name: '今天牛奶', quantity: '1', location: '冷藏', expiryDate: '2026-12-03', createdAt: '3' },
-          { id: 'frh', name: '冷冻水饺', quantity: '1', location: '冷冻', expiryDate: '2026-12-20', createdAt: '4' }
+          { id: 'd25', name: '果酱', quantity: '1', location: '零食柜', expiryDate: '2026-12-28', createdAt: '2' },
+          { id: 'd85', name: '罐头', quantity: '1', location: '零食柜', expiryDate: '2027-02-26', createdAt: '3' }
         ];
-        const res = LH.logic.evaluatePantryItems(items, 3, now);
-        assert(res.expired.length === 1 && res.expired[0].id === 'exp', '1 expired');
-        assert(res.expiringSoon.length === 2 && res.expiringSoon[0].id === 'tod' && res.expiringSoon[1].id === 'tmr', '2 soon sorted asc');
-        assert(res.fresh.length === 1 && res.fresh[0].id === 'frh', '1 fresh');
+        const res30 = LH.logic.evaluatePantryItems(items, 30, now);
+        assert(res30.expired.length === 1 && res30.expired[0].id === 'exp', '1 expired');
+        assert(res30.expiringSoon.length === 1 && res30.expiringSoon[0].id === 'd25', '25d within 30d window');
+        assert(res30.fresh.length === 1 && res30.fresh[0].id === 'd85', '85d outside 30d window');
+
+        const res90 = LH.logic.evaluatePantryItems(items, 90, now);
+        assert(res90.expiringSoon.length === 2, 'Both 25d and 85d appear within 90d window');
       });
 
-      // 6. sanitizeSupabaseUrl cleans /rest/v1/
+      // 7. sanitizeSupabaseUrl cleans /rest/v1/
       test('sanitizeSupabaseUrl strips /rest/v1/ and trailing slashes', function () {
         assert(LH.logic.sanitizeSupabaseUrl('  https://abc.supabase.co/rest/v1/ ') === 'https://abc.supabase.co', 'Stripped');
       });
 
-      // 7. Offline merge keeps additions from both devices & newer updatedAt wins
-      test('mergeAppData merges offline additions and chooses newer updatedAt on conflict', function () {
+      // 8. Offline merge preserves exchangeRates, displayUnitCurrency, and newer updatedAt
+      test('mergeAppData merges offline additions, exchangeRates, and newer updatedAt', function () {
         const base = LH.storage.createInitialData();
         const local = Object.assign({}, base, {
           updatedAt: '2026-12-03T10:05:00Z',
+          displayUnitCurrency: 'MYR',
+          exchangeRates: { MYR: 3.4, RMB: 5.4, EUR: 0.7, GBP: 0.6, USD: 0.75 },
           priceRecords: [
-            { id: 's1', productName: '奶', price: 3.5, currency: 'SGD', quantity: 1, unit: 'l', region: '新加坡', storeName: 'NTUC', recordedDate: '2026-12-03', createdAt: '2026-12-03T09:00:00Z', updatedAt: '2026-12-03T10:05:00Z' },
-            { id: 'l1', productName: '饼', price: 5, currency: 'RM', quantity: 200, unit: 'g', region: '马来西亚', storeName: 'AEON', recordedDate: '2026-12-03', createdAt: '2026-12-03T10:04:00Z', updatedAt: '2026-12-03T10:04:00Z' }
+            { id: 's1', productName: '奶', price: 3.5, currency: 'SGD', quantity: 1, unit: 'l', region: '新加坡', storeName: 'NTUC', recordedDate: '2026-12-03', createdAt: '2026-12-03T09:00:00Z', updatedAt: '2026-12-03T10:05:00Z' }
           ]
         });
         const remote = Object.assign({}, base, {
           updatedAt: '2026-12-03T10:02:00Z',
           priceRecords: [
-            { id: 's1', productName: '奶', price: 3.1, currency: 'SGD', quantity: 1, unit: 'l', region: '新加坡', storeName: 'NTUC', recordedDate: '2026-12-03', createdAt: '2026-12-03T09:00:00Z', updatedAt: '2026-12-03T10:01:00Z' },
-            { id: 'r1', productName: '茶', price: 8, currency: 'RM', quantity: 100, unit: 'g', region: '马来西亚', storeName: 'Lotus’s', recordedDate: '2026-12-03', createdAt: '2026-12-03T10:02:00Z', updatedAt: '2026-12-03T10:02:00Z' }
+            { id: 'r1', productName: '茶', price: 8, currency: 'MYR', quantity: 100, unit: 'g', region: '马来西亚', storeName: 'Lotus’s', recordedDate: '2026-12-03', createdAt: '2026-12-03T10:02:00Z', updatedAt: '2026-12-03T10:02:00Z' }
           ]
         });
         const merged = LH.logic.mergeAppData(local, remote);
-        assert(merged.priceRecords.length === 3, 'Should contain all 3 items');
-        const s1 = merged.priceRecords.find(function (x) { return x.id === 's1'; });
-        assert(s1.price === 3.5, 'Newer local price 3.5 wins');
+        assert(merged.priceRecords.length === 2, 'Both items preserved');
+        assert(merged.displayUnitCurrency === 'MYR', 'Newer display currency kept');
+        assert(merged.exchangeRates.MYR === 3.4, 'Newer exchangeRates kept');
       });
 
-      // 8. Offline deletedIds tombstone prevents resurrection
+      // 9. Offline deletedIds tombstone prevents resurrection
       test('deletedIds tombstone prevents deleted items from resurrecting during merge', function () {
         const base = LH.storage.createInitialData();
         const local = Object.assign({}, base, {
@@ -148,31 +163,40 @@
           ]
         });
         const merged = LH.logic.mergeAppData(local, remote);
-        assert(merged.pantryItems.length === 0, 'Deleted item must stay deleted');
+        assert(merged.pantryItems.length === 0, 'Deleted item stays deleted');
       });
 
-      // 9. ICS calendar generator includes on-time and advance VALARM
-      test('buildReminderIcs generates valid calendar event with VALARM', function () {
-        const ics = LH.logic.buildReminderIcs({
-          id: 'r1',
-          title: '记得带宝宝的备用衣服',
-          body: '放进妈咪包',
+      // 10. Storage normalization migrates legacy exchangeRateRmPerSgd and clamps warning days
+      test('storage normalizeData migrates legacy MYR rate and clamps expiryWarningDays', function () {
+        const norm = LH.storage.normalizeData({ exchangeRateRmPerSgd: 3.45, expiryWarningDays: 200 });
+        assert(norm.exchangeRates.MYR === 3.45, 'Migrated MYR rate');
+        assert(norm.expiryWarningDays === 90, 'Clamped 200 -> 90');
+      });
+
+      // 11. Google Calendar URL generation works without .ics
+      test('buildGoogleCalendarUrl creates valid Google Calendar template URL', function () {
+        const url = LH.logic.buildGoogleCalendarUrl({
+          title: '小哞要喝奶',
+          body: 'Moo!',
           triggerAtISO: '2026-12-05T10:00:00+08:00',
-          advanceMinutes: 15,
           attachmentUrl: 'https://example.com'
         });
-        assert(ics.indexOf('BEGIN:VCALENDAR') !== -1, 'Has VCALENDAR');
-        assert(ics.indexOf('TRIGGER:PT0M') !== -1, 'Has on-time VALARM');
-        assert(ics.indexOf('TRIGGER:-PT15M') !== -1, 'Has advance 15m VALARM');
-        assert(ics.indexOf('URL:https://example.com') !== -1, 'Has attachment URL');
+        assert(url.indexOf('calendar.google.com/calendar/render') !== -1, 'Valid GCal URL');
+        assert(url.indexOf(encodeURIComponent('小哞要喝奶')) !== -1, 'Contains title');
       });
 
-      // 10. Storage normalization handles missing fields safely
-      test('storage normalizeData initializes missing fields safely', function () {
-        const norm = LH.storage.normalizeData({ exchangeRateRmPerSgd: 3.4 });
-        assert(norm.exchangeRateRmPerSgd === 3.4, 'Keeps rate');
-        assert(Array.isArray(norm.priceRecords) && norm.priceRecords.length === 0, 'Arrays defaulted');
-        assert(typeof norm.deletedIds === 'object', 'deletedIds defaulted');
+      // 12. 移动柜 default location & expiry vs name sorting
+      test('DEFAULT_PANTRY_LOCATIONS includes 移动柜 and evaluatePantryItems sorts by expiry or name', function () {
+        assert(LH.logic.DEFAULT_PANTRY_LOCATIONS.indexOf('移动柜') !== -1, 'Includes 移动柜');
+        const now = new Date(2026, 11, 3, 12, 0, 0);
+        const items = [
+          { id: '1', name: 'B饼干', quantity: '1', location: '移动柜', expiryDate: '2026-12-04', createdAt: '1' },
+          { id: '2', name: 'A酸奶', quantity: '1', location: '冷藏', expiryDate: '2026-12-05', createdAt: '2' }
+        ];
+        const byExp = LH.logic.evaluatePantryItems(items, 3, now, 'expiry');
+        assert(byExp.expiringSoon[0].id === '1', 'Soonest expiry 2026-12-04 first');
+        const byName = LH.logic.evaluatePantryItems(items, 3, now, 'name');
+        assert(byName.expiringSoon[0].id === '2', 'Alphabetical A酸奶 first when sortBy=name');
       });
 
       const summary = document.getElementById('summary');

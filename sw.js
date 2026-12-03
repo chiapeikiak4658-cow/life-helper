@@ -1,13 +1,13 @@
-const CACHE_NAME = 'life-helper-pwa-v4';
+const CACHE_NAME = 'life-helper-pwa-v5';
 
 const APP_SHELL_FILES = [
   './',
   './index.html',
-  './css/styles.css?v=4',
-  './js/logic.js?v=4',
-  './js/storage.js?v=4',
-  './js/sync.js?v=4',
-  './js/app.js?v=4',
+  './css/styles.css?v=5',
+  './js/logic.js?v=5',
+  './js/storage.js?v=5',
+  './js/sync.js?v=5',
+  './js/app.js?v=5',
   './manifest.webmanifest',
   './icons/icon-192.png?v=2',
   './icons/icon-512.png?v=2'
@@ -67,5 +67,30 @@ self.addEventListener('fetch', (event) => {
           return new Response('', { status: 504 });
         })
       )
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const reminderId = event.notification && event.notification.data && event.notification.data.reminderId;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if (reminderId) {
+            client.postMessage({ type: 'OPEN_REMINDER', reminderId });
+          }
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        const targetUrl = reminderId
+          ? './index.html?openReminder=' + encodeURIComponent(reminderId)
+          : './index.html';
+        return self.clients.openWindow(targetUrl);
+      }
+    })
   );
 });

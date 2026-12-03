@@ -4,7 +4,47 @@
   const LH = (global.LH = global.LH || {});
 
   const UNITS = ['g', 'kg', 'ml', 'l', '片', '件', '包', '瓶', '盒'];
-  const DEFAULT_PANTRY_LOCATIONS = ['冷藏', '冷冻', '零食柜'];
+  const DEFAULT_PANTRY_LOCATIONS = ['冷藏', '冷冻', '零食柜', '移动柜'];
+
+  const PRESET_REGIONS = ['新加坡', '马来西亚', '中国', '欧洲', '英国', '美国'];
+  const REGION_CURRENCY_MAP = {
+    '新加坡': 'SGD',
+    '马来西亚': 'MYR',
+    '中国': 'RMB',
+    '欧洲': 'EUR',
+    '英国': 'GBP',
+    '美国': 'USD',
+    '其他': 'OTHER'
+  };
+  const DEFAULT_EXCHANGE_RATES = {
+    MYR: 3.3,
+    RMB: 5.5,
+    EUR: 0.69,
+    GBP: 0.59,
+    USD: 0.74
+  };
+  const SUPPORTED_CURRENCIES = ['SGD', 'MYR', 'RMB', 'EUR', 'GBP', 'USD', 'OTHER'];
+
+  function normalizeCurrency(cur) {
+    if (cur === 'RM') return 'MYR';
+    if (SUPPORTED_CURRENCIES.indexOf(cur) !== -1) return cur;
+    return 'SGD';
+  }
+
+  function normalizeExchangeRates(ratesOrNum) {
+    if (typeof ratesOrNum === 'number') {
+      return Object.assign({}, DEFAULT_EXCHANGE_RATES, {
+        MYR: ratesOrNum > 0 ? ratesOrNum : DEFAULT_EXCHANGE_RATES.MYR
+      });
+    }
+    const r = ratesOrNum || {};
+    const result = {};
+    Object.keys(DEFAULT_EXCHANGE_RATES).forEach(function (k) {
+      const val = Number(r[k]);
+      result[k] = Number.isFinite(val) && val > 0 ? val : DEFAULT_EXCHANGE_RATES[k];
+    });
+    return result;
+  }
 
   /* ==================== ① 购物比价逻辑 ==================== */
   function getUnitNormalization(unit) {
@@ -42,18 +82,31 @@
     }
   }
 
-  function convertToSgd(price, currency, exchangeRateRmPerSgd, customExchangeRatePerSgd) {
+  function convertToSgd(price, currency, exchangeRatesOrRmRate, customExchangeRatePerSgd) {
     const p = Number(price);
     if (!Number.isFinite(p) || p <= 0) return 0;
-    if (currency === 'SGD') return p;
-    if (currency === 'OTHER') {
+    const cur = normalizeCurrency(currency);
+    if (cur === 'SGD') return p;
+    if (cur === 'OTHER') {
       const otherRate = Number(customExchangeRatePerSgd);
       if (!Number.isFinite(otherRate) || otherRate <= 0) return 0;
       return p / otherRate;
     }
-    const rmRate = Number(exchangeRateRmPerSgd);
-    if (!Number.isFinite(rmRate) || rmRate <= 0) return 0;
-    return p / rmRate;
+    const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
+    const rate = Number(rates[cur]);
+    if (!Number.isFinite(rate) || rate <= 0) return 0;
+    return p / rate;
+  }
+
+  function convertSgdToDisplay(sgdAmount, displayCurrency, exchangeRatesOrRmRate) {
+    const val = Number(sgdAmount);
+    if (!Number.isFinite(val)) return 0;
+    const disp = normalizeCurrency(displayCurrency);
+    if (disp === 'MYR') {
+      const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
+      return val * rates.MYR;
+    }
+    return val;
   }
 
   function formatLocationDisplay(region, storeName) {
@@ -62,28 +115,41 @@
       .join('｜');
   }
 
-  function evaluatePriceRecord(record, exchangeRateRmPerSgd) {
+  function evaluatePriceRecord(record, exchangeRatesOrRmRate, displayCurrency) {
+    const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
+    const disp = normalizeCurrency(displayCurrency || 'SGD') === 'MYR' ? 'MYR' : 'SGD';
     const norm = getUnitNormalization(record.unit);
+    const normCur = normalizeCurrency(record.currency);
     const priceInSgd = convertToSgd(
       record.price,
-      record.currency,
-      exchangeRateRmPerSgd,
+      normCur,
+      rates,
       record.customExchangeRatePerSgd
     );
     const baseUnits = norm.toBaseUnits(Number(record.quantity));
     const unitPriceSgd = baseUnits > 0 ? priceInSgd / baseUnits : Number.POSITIVE_INFINITY;
+    const priceInDisplay = convertSgdToDisplay(priceInSgd, disp, rates);
+    const unitPriceDisplay = Number.isFinite(unitPriceSgd)
+      ? convertSgdToDisplay(unitPriceSgd, disp, rates)
+      : Number.POSITIVE_INFINITY;
 
     return Object.assign({}, record, {
+      currency: normCur,
       priceInSgd: priceInSgd,
+      priceInDisplay: priceInDisplay,
+      displayCurrency: disp,
       unitGroup: norm.unitGroup,
       unitBaseLabel: norm.unitBaseLabel,
       unitPriceSgd: unitPriceSgd,
+      unitPriceDisplay: unitPriceDisplay,
       isCheapest: false,
       locationDisplay: formatLocationDisplay(record.region, record.storeName)
     });
   }
 
-  function buildProductComparisons(records, exchangeRateRmPerSgd) {
+  function buildProductComparisons(records, exchangeRatesOrRmRate, displayCurrency) {
+    const rates = normalizeExchangeRates(exchangeRatesOrRmRate);
+    const disp = normalizeCurrency(displayCurrency || 'SGD') === 'MYR' ? 'MYR' : 'SGD';
     const byProduct = new Map();
     (records || []).forEach(function (rec) {
       const key = String(rec.productName || '').trim();
@@ -96,7 +162,7 @@
     byProduct.forEach(function (productRecords, productName) {
       const byUnitGroup = new Map();
       productRecords.forEach(function (rec) {
-        const evaluated = evaluatePriceRecord(rec, exchangeRateRmPerSgd);
+        const evaluated = evaluatePriceRecord(rec, rates, disp);
         if (!byUnitGroup.has(evaluated.unitGroup)) byUnitGroup.set(evaluated.unitGroup, []);
         byUnitGroup.get(evaluated.unitGroup).push(evaluated);
       });
@@ -112,6 +178,7 @@
         unitGroups.push({
           unitGroup: unitGroup,
           unitBaseLabel: sorted[0] ? sorted[0].unitBaseLabel : '',
+          displayCurrency: disp,
           records: sorted
         });
       });
@@ -140,6 +207,14 @@
   }
 
   /* ==================== ② 冰箱零食先吃清单逻辑 ==================== */
+  function clampWarningDays(days) {
+    const n = Math.round(Number(days));
+    if (!Number.isFinite(n)) return 3;
+    if (n < 1) return 1;
+    if (n > 90) return 90;
+    return n;
+  }
+
   function parseLocalDate(dateStr) {
     const parts = String(dateStr || '').split('-').map(Number);
     if (parts.length !== 3 || parts.some(function (n) { return !Number.isFinite(n); })) {
@@ -164,14 +239,14 @@
   }
 
   function classifyExpiryStatus(daysUntilExpiry, warningDays) {
-    const warn = typeof warningDays === 'number' ? warningDays : 3;
+    const warn = clampWarningDays(typeof warningDays === 'number' ? warningDays : 3);
     if (daysUntilExpiry < 0) return 'expired';
     if (daysUntilExpiry <= warn) return 'expiring_soon';
     return 'fresh';
   }
 
-  function evaluatePantryItems(items, warningDays, now) {
-    const warn = typeof warningDays === 'number' ? warningDays : 3;
+  function evaluatePantryItems(items, warningDays, now, sortBy) {
+    const warn = clampWarningDays(typeof warningDays === 'number' ? warningDays : 3);
     const evaluated = (items || []).map(function (item) {
       const days = getDaysUntilExpiry(item.expiryDate, now);
       return Object.assign({}, item, {
@@ -180,15 +255,18 @@
       });
     });
 
-    function sortAsc(a, b) {
-      return a.daysUntilExpiry - b.daysUntilExpiry || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
+    function sortItems(a, b) {
+      if (sortBy === 'name') {
+        return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN') || (a.daysUntilExpiry - b.daysUntilExpiry);
+      }
+      return (a.daysUntilExpiry - b.daysUntilExpiry) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
     }
 
     return {
-      expired: evaluated.filter(function (i) { return i.status === 'expired'; }).sort(sortAsc),
-      expiringSoon: evaluated.filter(function (i) { return i.status === 'expiring_soon'; }).sort(sortAsc),
-      fresh: evaluated.filter(function (i) { return i.status === 'fresh'; }).sort(sortAsc),
-      allSorted: evaluated.slice().sort(sortAsc)
+      expired: evaluated.filter(function (i) { return i.status === 'expired'; }).sort(sortItems),
+      expiringSoon: evaluated.filter(function (i) { return i.status === 'expiring_soon'; }).sort(sortItems),
+      fresh: evaluated.filter(function (i) { return i.status === 'fresh'; }).sort(sortItems),
+      allSorted: evaluated.slice().sort(sortItems)
     };
   }
 
@@ -198,7 +276,7 @@
     return '还有 ' + days + ' 天';
   }
 
-  /* ==================== ③ 离线合并同步与日历 .ics 导出 ==================== */
+  /* ==================== ③ 离线合并同步与日历链接 ==================== */
   function sanitizeSupabaseUrl(url) {
     return String(url || '')
       .trim()
@@ -257,11 +335,27 @@
     const remoteUpdatedAt = remote.updatedAt || '';
     const localIsNewer = localUpdatedAt >= remoteUpdatedAt;
 
+    const chosenRates = normalizeExchangeRates(
+      localIsNewer
+        ? local.exchangeRates || local.exchangeRateRmPerSgd
+        : remote.exchangeRates || remote.exchangeRateRmPerSgd
+    );
+
+    const chosenDisp = normalizeCurrency(
+      (localIsNewer ? local.displayUnitCurrency : remote.displayUnitCurrency) || 'SGD'
+    ) === 'MYR'
+      ? 'MYR'
+      : 'SGD';
+
     return {
       updatedAt: (localIsNewer ? localUpdatedAt : remoteUpdatedAt) || new Date().toISOString(),
       deletedIds: deletedIds,
-      exchangeRateRmPerSgd: localIsNewer ? local.exchangeRateRmPerSgd : remote.exchangeRateRmPerSgd,
-      expiryWarningDays: localIsNewer ? local.expiryWarningDays : remote.expiryWarningDays,
+      exchangeRateRmPerSgd: chosenRates.MYR,
+      exchangeRates: chosenRates,
+      displayUnitCurrency: chosenDisp,
+      expiryWarningDays: clampWarningDays(
+        localIsNewer ? local.expiryWarningDays : remote.expiryWarningDays
+      ),
       customRegions: Array.from(new Set([].concat(remote.customRegions || [], local.customRegions || []))),
       customPantryLocations: Array.from(new Set([].concat(remote.customPantryLocations || [], local.customPantryLocations || []))),
       priceRecords: mergeItemList(local.priceRecords, remote.priceRecords, deletedIds),
@@ -270,70 +364,16 @@
     };
   }
 
-  function formatIcsUtc(date) {
+  function formatGcalUtc(date) {
     const d = new Date(date);
     if (Number.isNaN(d.getTime())) return '';
     return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   }
 
-  function escapeIcsText(str) {
-    return String(str || '')
-      .replace(/\\/g, '\\\\')
-      .replace(/\r?\n/g, '\\n')
-      .replace(/,/g, '\\,')
-      .replace(/;/g, '\\;');
-  }
-
-  function buildReminderIcs(reminder) {
-    const start = new Date(reminder.triggerAtISO);
-    const end = new Date(start.getTime() + 15 * 60 * 1000);
-    const dtStart = formatIcsUtc(start);
-    const dtEnd = formatIcsUtc(end);
-    const dtStamp = formatIcsUtc(new Date());
-
-    const descParts = [];
-    if (reminder.body) descParts.push(reminder.body);
-    if (reminder.attachmentUrl) descParts.push('链接：' + reminder.attachmentUrl);
-    const description = descParts.join('\n');
-
-    const lines = [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//LifeHelperPWA//CN',
-      'CALSCALE:GREGORIAN',
-      'BEGIN:VEVENT',
-      'UID:' + (reminder.id || Date.now()) + '@life-helper-pwa',
-      'DTSTAMP:' + dtStamp,
-      'DTSTART:' + dtStart,
-      'DTEND:' + dtEnd,
-      'SUMMARY:' + escapeIcsText(reminder.title),
-      'DESCRIPTION:' + escapeIcsText(description),
-      reminder.attachmentUrl ? 'URL:' + reminder.attachmentUrl : '',
-      'BEGIN:VALARM',
-      'ACTION:DISPLAY',
-      'DESCRIPTION:' + escapeIcsText(reminder.title),
-      'TRIGGER:PT0M',
-      'END:VALARM'
-    ].filter(Boolean);
-
-    if (Number(reminder.advanceMinutes) > 0) {
-      lines.push(
-        'BEGIN:VALARM',
-        'ACTION:DISPLAY',
-        'DESCRIPTION:' + escapeIcsText('【提前提醒】' + reminder.title),
-        'TRIGGER:-PT' + Math.round(Number(reminder.advanceMinutes)) + 'M',
-        'END:VALARM'
-      );
-    }
-
-    lines.push('END:VEVENT', 'END:VCALENDAR');
-    return lines.join('\r\n');
-  }
-
   function buildGoogleCalendarUrl(reminder) {
     const start = new Date(reminder.triggerAtISO);
     const end = new Date(start.getTime() + 15 * 60 * 1000);
-    const dates = formatIcsUtc(start) + '/' + formatIcsUtc(end);
+    const dates = formatGcalUtc(start) + '/' + formatGcalUtc(end);
     const details = [reminder.body || '', reminder.attachmentUrl ? '链接: ' + reminder.attachmentUrl : '']
       .filter(Boolean)
       .join('\n');
@@ -348,12 +388,20 @@
   LH.logic = {
     UNITS: UNITS,
     DEFAULT_PANTRY_LOCATIONS: DEFAULT_PANTRY_LOCATIONS,
+    PRESET_REGIONS: PRESET_REGIONS,
+    REGION_CURRENCY_MAP: REGION_CURRENCY_MAP,
+    DEFAULT_EXCHANGE_RATES: DEFAULT_EXCHANGE_RATES,
+    SUPPORTED_CURRENCIES: SUPPORTED_CURRENCIES,
+    normalizeCurrency: normalizeCurrency,
+    normalizeExchangeRates: normalizeExchangeRates,
     getUnitNormalization: getUnitNormalization,
     convertToSgd: convertToSgd,
+    convertSgdToDisplay: convertSgdToDisplay,
     formatLocationDisplay: formatLocationDisplay,
     evaluatePriceRecord: evaluatePriceRecord,
     buildProductComparisons: buildProductComparisons,
     getSavedProductNames: getSavedProductNames,
+    clampWarningDays: clampWarningDays,
     parseLocalDate: parseLocalDate,
     formatLocalDate: formatLocalDate,
     getDaysUntilExpiry: getDaysUntilExpiry,
@@ -364,7 +412,6 @@
     mergeDeletedIds: mergeDeletedIds,
     mergeItemList: mergeItemList,
     mergeAppData: mergeAppData,
-    buildReminderIcs: buildReminderIcs,
     buildGoogleCalendarUrl: buildGoogleCalendarUrl
   };
 })(window);

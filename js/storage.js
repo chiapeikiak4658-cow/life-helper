@@ -13,10 +13,16 @@
   }
 
   function createInitialData() {
+    const defaultRates = LH.logic
+      ? Object.assign({}, LH.logic.DEFAULT_EXCHANGE_RATES)
+      : { MYR: 3.3, RMB: 5.5, EUR: 0.69, GBP: 0.59, USD: 0.74 };
+
     return {
       updatedAt: new Date(0).toISOString(),
       deletedIds: {},
-      exchangeRateRmPerSgd: 3.3,
+      exchangeRateRmPerSgd: defaultRates.MYR,
+      exchangeRates: defaultRates,
+      displayUnitCurrency: 'SGD',
       customRegions: [],
       priceRecords: [],
       expiryWarningDays: 3,
@@ -29,11 +35,24 @@
   function normalizeData(raw) {
     const base = createInitialData();
     if (!raw || typeof raw !== 'object') return base;
+
+    const rates = LH.logic
+      ? LH.logic.normalizeExchangeRates(raw.exchangeRates || raw.exchangeRateRmPerSgd)
+      : Object.assign({}, base.exchangeRates, raw.exchangeRates || {});
+
+    const warnDays = LH.logic
+      ? LH.logic.clampWarningDays(raw.expiryWarningDays)
+      : (Number(raw.expiryWarningDays) >= 1 && Number(raw.expiryWarningDays) <= 90 ? Math.round(Number(raw.expiryWarningDays)) : 3);
+
+    const dispCur = raw.displayUnitCurrency === 'MYR' ? 'MYR' : 'SGD';
+
     return Object.assign({}, base, raw, {
       updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : base.updatedAt,
       deletedIds: raw.deletedIds && typeof raw.deletedIds === 'object' && !Array.isArray(raw.deletedIds) ? raw.deletedIds : {},
-      exchangeRateRmPerSgd: Number(raw.exchangeRateRmPerSgd) > 0 ? Number(raw.exchangeRateRmPerSgd) : 3.3,
-      expiryWarningDays: Number(raw.expiryWarningDays) >= 0 ? Number(raw.expiryWarningDays) : 3,
+      exchangeRateRmPerSgd: rates.MYR,
+      exchangeRates: rates,
+      displayUnitCurrency: dispCur,
+      expiryWarningDays: warnDays,
       customRegions: Array.isArray(raw.customRegions) ? raw.customRegions : [],
       priceRecords: Array.isArray(raw.priceRecords) ? raw.priceRecords : [],
       customPantryLocations: Array.isArray(raw.customPantryLocations) ? raw.customPantryLocations : [],

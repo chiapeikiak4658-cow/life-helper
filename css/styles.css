@@ -281,7 +281,6 @@ button, input, select, textarea {
 }
 
 .badge-cheapest { background: var(--primary); color: #fff; }
-.badge-expired { background: var(--danger-soft); color: var(--danger); }
 .badge-soon { background: var(--warning-soft); color: var(--warning); }
 .badge-fresh { background: var(--primary-soft); color: var(--primary); }
 
@@ -340,8 +339,19 @@ button, input, select, textarea {
   gap: 10px;
 }
 
-.pantry-card.expired { border-color: #f3b7b2; background: #fffdfd; }
+.pantry-card.expired {
+  border: 1.5px solid #ef4444;
+  border-left: 5px solid #dc2626;
+  background: #fef2f2;
+}
+
+.pantry-card.expired .pantry-item-name {
+  color: #b91c1c;
+}
+
 .pantry-card.soon { border-color: #f6d5a3; background: #fffefc; }
+
+.badge-expired { background: #dc2626; color: #ffffff; }
 
 .pantry-actions {
   display: grid;
@@ -581,4 +591,135 @@ button, input, select, textarea {
 
 .hidden {
   display: none !important;
+}
+
+/* 多币种汇率、单位显示切换、区域选择与锁定货币 */
+.rate-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.unit-display-toggle {
+  display: inline-flex;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.unit-toggle-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.unit-toggle-btn.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.rates-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.rate-mini-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--subtle);
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.rate-mini-item input {
+  width: 66px;
+  padding: 3px 6px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.region-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.currency-locked-pill {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid #c5ddd1;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-weight: 700;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 到期预警天数栏 */
+.warning-days-bar {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.warning-days-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.days-input {
+  width: 64px;
+  padding: 4px 6px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* 响铃弹窗 */
+.alarm-sheet {
+  border-top: 5px solid #dc2626;
+}
+
+.alarm-banner {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 16px;
 }
