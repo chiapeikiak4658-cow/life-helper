@@ -1530,7 +1530,7 @@
         setTimeout(function () {
           splash.classList.add('hidden');
         }, 360);
-      }, 1500);
+      }, 3300);
     }
 
     appData = LH.storage.loadData();

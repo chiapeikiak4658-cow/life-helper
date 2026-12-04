@@ -729,7 +729,7 @@ button, input, select, textarea {
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: linear-gradient(180deg, #f5f9f6 0%, #ffffff 100%);
+  background: #F5F7F5;
   display: flex;
   flex-direction: column;
   align-items: center;
