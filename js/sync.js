@@ -264,6 +264,45 @@
         }, 1200);
       }
     },
+    callEdgeFunction: async function (functionName, payload) {
+      if (!meta) meta = LH.storage.loadSyncMeta();
+      if (!isConfigured(meta.config) || !meta.session) {
+        throw new Error('请先点右上角登录你的云端账号，再操作智能开关');
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        throw new Error('当前处于离线状态，联网后才能控制 Wi-Fi 开关');
+      }
+
+      const validSession = await refreshSessionIfNeeded(meta.config, meta.session);
+      if (validSession !== meta.session) {
+        meta = Object.assign({}, meta, { session: validSession });
+        LH.storage.saveSyncMeta(meta);
+        emit();
+      }
+
+      const base = LH.logic.sanitizeSupabaseUrl(meta.config.supabaseUrl);
+      const fnName = String(functionName || 'tuya-switch').trim() || 'tuya-switch';
+      const url = base + '/functions/v1/' + encodeURIComponent(fnName);
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: buildHeaders(meta.config, validSession.accessToken),
+        body: JSON.stringify(payload || {})
+      });
+
+      const text = await res.text();
+      let json = null;
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch (e) {
+        json = null;
+      }
+
+      if (!res.ok || (json && json.ok === false)) {
+        throw new Error((json && (json.error || json.message || json.msg)) || ('云端函数调用失败 (' + res.status + ')'));
+      }
+      return json || { ok: true };
+    },
     syncNow: syncNow
   };
 })(window);

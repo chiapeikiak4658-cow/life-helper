@@ -7,18 +7,18 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="牛牛生活小管家" />
-  <title>牛牛生活小管家 | 购物比价 · 先吃清单 · 自订提醒</title>
+  <title>牛牛生活小管家 | 购物比价 · 先吃清单 · 家里物品 · 智能开关 · 自订提醒</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/png" href="icons/icon-192.png?v=2" />
   <link rel="apple-touch-icon" href="icons/icon-192.png?v=2" />
-  <link rel="stylesheet" href="css/styles.css?v=8" />
+  <link rel="stylesheet" href="css/styles.css?v=10" />
 </head>
 <body>
   <div id="splash-screen" class="splash-screen" aria-label="启动画面">
     <img src="icons/icon-512.png?v=2" class="splash-icon" alt="牛牛生活小管家" />
     <div class="splash-title">小哔的APP就是棒</div>
     <div class="splash-author">Author:小哔爸爸</div>
-    <div class="splash-version">Version 1.1.3</div>
+    <div class="splash-version">Version 1.3.0</div>
   </div>
 
   <div class="app-shell">
@@ -106,7 +106,56 @@
       <div id="pantry-list" style="display:flex;flex-direction:column;gap:10px;"></div>
     </main>
 
-    <!-- ③ 自订提醒 -->
+    <!-- ③ 家里物品管理（箱子 / 衣橱 / 柜子） -->
+    <main class="main-content hidden" id="tab-home">
+      <div class="action-bar">
+        <input type="search" id="home-search" name="home-item-search" autocomplete="off" class="input" placeholder="搜物品或箱子（如：靴子、冬天衣服）..." />
+        <button type="button" class="btn btn-primary" id="btn-open-add-container">＋ 新增收纳</button>
+      </div>
+
+      <div class="chips-scroll" id="home-category-filters"></div>
+      <div id="home-containers-list" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </main>
+
+    <!-- ④ 智能开关（Smart Life / 涂鸦 Wi-Fi 控制） -->
+    <main class="main-content hidden" id="tab-switches">
+      <div class="notice-banner hidden" id="switch-auth-banner">
+        <span>🔒 需先登录右上角云端账号，才能通过你的 Supabase 后台远程开关灯/插座。</span>
+        <button type="button" class="btn btn-primary btn-xs" id="btn-switch-go-login">去登录</button>
+      </div>
+
+      <section class="card switch-status-card">
+        <div class="switch-status-head">
+          <div id="switch-conn-status" style="font-size:13px;font-weight:700;color:var(--text);">⏳ 正在检查云端开关配置...</div>
+          <button type="button" class="btn btn-outline btn-xs" id="btn-open-tuya-setup">⚙️ 设置与续期</button>
+        </div>
+
+        <div class="switch-toolbar">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-switches-discover">🔍 自动同步设备</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-switches-refresh">🔄 刷新状态</button>
+        </div>
+
+        <div class="tuya-trial-bar" id="tuya-trial-bar">
+          <div class="tuya-trial-top">
+            <span id="tuya-trial-text" style="font-size:12.5px;font-weight:700;">📅 涂鸦免费版：未登记 6 个月到期日</span>
+          </div>
+          <div class="tuya-trial-actions">
+            <a class="btn btn-outline btn-xs" id="link-tuya-renew" href="https://iot.tuya.com/cloud/products" target="_blank" rel="noopener">🔗 去涂鸦免费续期</a>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-tuya-quick-renew">⏰ 设5.5月提醒</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="action-bar">
+        <input type="search" id="switch-search" name="smart-switch-search" autocomplete="off" class="input" placeholder="搜开关名称或房间（如：客厅主灯）..." />
+        <button type="button" class="btn btn-primary" id="btn-open-add-switch">＋ 添加开关</button>
+      </div>
+
+      <div class="chips-scroll" id="switch-room-filters"></div>
+      <div id="switches-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </main>
+
+    <!-- ⑤ 自订提醒 -->
     <main class="main-content hidden" id="tab-reminders">
       <div class="notice-banner" id="reminder-web-notice" style="flex-direction:column;align-items:stretch;gap:8px;">
         <div id="reminder-perm-text" style="font-weight:600;">
@@ -126,7 +175,7 @@
       <div id="reminders-list" style="display:flex;flex-direction:column;gap:10px;"></div>
     </main>
 
-    <!-- 底部 3 个主标签 -->
+    <!-- 底部 5 个主标签 -->
     <nav class="bottom-nav" aria-label="主导航">
       <button type="button" class="nav-tab active" data-tab="compare">
         <span class="nav-icon">🏷️</span>
@@ -135,6 +184,14 @@
       <button type="button" class="nav-tab" data-tab="pantry">
         <span class="nav-icon">🍱</span>
         <span>先吃清单</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="home">
+        <span class="nav-icon">📦</span>
+        <span>家里物品</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="switches">
+        <span class="nav-icon">💡</span>
+        <span>智能开关</span>
       </button>
       <button type="button" class="nav-tab" data-tab="reminders">
         <span class="nav-icon">⏰</span>
@@ -247,6 +304,40 @@
           <input type="date" id="pantry-expiry" class="input" required />
         </div>
         <button type="submit" class="btn btn-primary btn-block">保存食品</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗：添加/编辑家里收纳（箱子 / 衣橱 / 柜子） -->
+  <div class="modal-backdrop" id="modal-container">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="container-modal-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="container-modal-title">新增家里收纳位置</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-container">关闭</button>
+      </div>
+      <form id="container-form" style="display:flex;flex-direction:column;gap:12px;">
+        <input type="hidden" id="container-edit-id" value="" />
+        <div class="form-group">
+          <label class="form-label">收纳类型 *</label>
+          <div class="chips-wrap" id="container-form-cat-chips"></div>
+          <div class="action-bar" style="margin-top:4px;">
+            <input type="text" id="container-custom-cat" class="input" placeholder="自订类型（如：抽屉、鞋架）" />
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-container-cat">添加</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="container-name">名称 / 编号 *</label>
+          <input type="text" id="container-name" class="input" placeholder="例如：储藏室1号箱子、主卧衣橱、玄关柜" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="container-room">所在房间 / 备注（选填）</label>
+          <input type="text" id="container-room" class="input" placeholder="例如：储藏室上层 / 主卧靠窗" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" id="container-items-label" for="container-items-input">里面放了什么（支持多个，用顿号、逗号或换行隔开）</label>
+          <textarea id="container-items-input" class="textarea" placeholder="例如：冬天衣服、靴子、厚被子"></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">保存收纳位置与清单</button>
       </form>
     </div>
   </div>
@@ -373,11 +464,86 @@
     </div>
   </div>
 
+  <!-- 弹窗：添加/编辑智能开关 -->
+  <div class="modal-backdrop" id="modal-switch">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="switch-modal-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="switch-modal-title">添加 Wi-Fi 开关</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-switch">关闭</button>
+      </div>
+      <form id="switch-form" style="display:flex;flex-direction:column;gap:12px;">
+        <input type="hidden" id="switch-edit-id" value="" />
+        <div class="form-group">
+          <label class="form-label" for="switch-name">开关名称 *</label>
+          <input type="text" id="switch-name" class="input" placeholder="例如：客厅主灯、宝宝夜灯、热水器插座" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="switch-room">所在房间（选填，用于筛选）</label>
+          <input type="text" id="switch-room" class="input" placeholder="例如：客厅、主卧、婴儿房" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="switch-device-id">涂鸦设备 ID (Device ID) *</label>
+          <input type="text" id="switch-device-id" class="input" placeholder="例如：bfxxxxxxxx（点「自动同步设备」可免手填）" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="switch-dp-code">控制指令代码 (DP Code) *</label>
+          <div class="chips-wrap" id="switch-dp-chips"></div>
+          <input type="text" id="switch-dp-code" class="input" value="switch_1" placeholder="常见为 switch_1、switch_led 或 switch" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">保存开关</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗：Smart Life / 涂鸦后台设置与 6 个月免费续期提醒 -->
+  <div class="modal-backdrop" id="modal-tuya-setup">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="tuya-setup-modal-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="tuya-setup-modal-title">Smart Life 设置与 6 个月免费续期</h2>
+        <button type="button" class="btn btn-outline btn-xs" data-close="modal-tuya-setup">关闭</button>
+      </div>
+
+      <div class="card" style="background:var(--subtle);box-shadow:none;display:flex;flex-direction:column;gap:10px;">
+        <div class="form-group">
+          <label class="form-label" for="tuya-fn-name">Supabase Edge Function 名称</label>
+          <input type="text" id="tuya-fn-name" class="input" value="tuya-switch" placeholder="默认：tuya-switch" />
+        </div>
+        <div class="row-2">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-save-tuya-meta">保存函数名</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-tuya-ping">🧪 测试云端连接</button>
+        </div>
+        <div id="tuya-ping-result" class="hidden" style="font-size:12.5px;padding:8px 10px;border-radius:8px;"></div>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <strong style="font-size:14px;">📅 涂鸦免费版 6 个月续期倒计时</strong>
+        <div class="hint-text">涂鸦免费试用（IoT Core）每 6 个月需去官网免费点一次延期。设置好后，系统会在到期前 15 天自动闹钟提醒你！</div>
+        <div class="form-group">
+          <label class="form-label" for="tuya-trial-expiry">本次免费试用过期日期</label>
+          <input type="date" id="tuya-trial-expiry" class="input" />
+        </div>
+        <button type="button" class="btn btn-secondary btn-block" id="btn-tuya-save-expiry">⏰ 保存到期日并设 15 天前提醒</button>
+        <button type="button" class="btn btn-primary btn-block" id="btn-tuya-mark-renewed">✅ 今天刚开通/续期（自动 +6 个月 & 设提醒）</button>
+        <a class="btn btn-outline btn-block" href="https://iot.tuya.com/cloud/products" target="_blank" rel="noopener">🔗 打开涂鸦官网免费续期页面</a>
+      </div>
+
+      <details class="setup-steps">
+        <summary>📖 4 步一次性免费开通指引（点此展开）</summary>
+        <ol style="margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--text-secondary);display:flex;flex-direction:column;gap:6px;">
+          <li>打开 <strong>iot.tuya.com</strong> 免费注册，新建 Cloud Project（数据中心选 <strong>Singapore</strong>），订阅免费的 <strong>IoT Core</strong>，并用手机 Smart Life App 扫码关联你的设备。</li>
+          <li>在 Supabase 后台 → <strong>Edge Functions</strong> 新建函数命名为 <code>tuya-switch</code>，粘贴项目里的 <code>supabase-tuya-edge-function.ts</code> 全文并 Deploy（若有 Verify JWT 开关可关掉）。</li>
+          <li>在 Supabase → Edge Functions → <strong>Secrets</strong> 添加 <code>TUYA_ACCESS_ID</code>、<code>TUYA_ACCESS_SECRET</code> 和 <code>TUYA_BASE_URL</code>（新加坡填 <code>https://openapi-sg.iotbing.com</code>）。</li>
+          <li>确保右上角已登录云端账号后，点上方「🧪 测试云端连接」，再点页面「🔍 自动同步设备」即可直接控制！</li>
+        </ol>
+      </details>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script defer src="js/logic.js?v=6"></script>
-  <script defer src="js/storage.js?v=6"></script>
-  <script defer src="js/sync.js?v=6"></script>
-  <script defer src="js/app.js?v=8"></script>
+  <script defer src="js/logic.js?v=10"></script>
+  <script defer src="js/storage.js?v=10"></script>
+  <script defer src="js/sync.js?v=10"></script>
+  <script defer src="js/app.js?v=10"></script>
 </body>
 </html>

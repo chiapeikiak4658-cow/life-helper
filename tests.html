@@ -206,6 +206,129 @@
         assert(byName.expiringSoon[0].id === '2', 'Alphabetical A酸奶 first when sortBy=name');
       });
 
+      // 13. Home storage batch item parser & item/container search
+      test('parseItemBatchInput splits multi-items and filterHomeContainers finds item inside container', function () {
+        const parsed = LH.logic.parseItemBatchInput('冬天衣服、靴子，围巾\n毛毯');
+        assert(parsed.length === 4 && parsed[0] === '冬天衣服' && parsed[3] === '毛毯', '4 clean items');
+
+        const containers = [
+          {
+            id: 'box1', name: '储藏室1号箱子', category: '箱子', room: '储藏室',
+            items: [{ id: 'i1', name: '冬天衣服' }, { id: 'i2', name: '靴子' }],
+            createdAt: '2026-12-08T10:00:00Z', updatedAt: '2026-12-08T10:00:00Z'
+          },
+          {
+            id: 'cl1', name: '主卧衣橱', category: '衣橱', room: '主卧',
+            items: [{ id: 'i3', name: '衬衫' }],
+            createdAt: '2026-12-08T09:00:00Z', updatedAt: '2026-12-08T09:00:00Z'
+          }
+        ];
+
+        const foundByItem = LH.logic.filterHomeContainers(containers, '全部', '靴子');
+        assert(foundByItem.length === 1 && foundByItem[0].id === 'box1', 'Finds 储藏室1号箱子 by 靴子');
+        assert(foundByItem[0].matchedItemIds.length === 1 && foundByItem[0].matchedItemIds[0] === 'i2', 'Highlights 靴子');
+
+        const onlyCloset = LH.logic.filterHomeContainers(containers, '衣橱', '');
+        assert(onlyCloset.length === 1 && onlyCloset[0].id === 'cl1', 'Category filter works');
+      });
+
+      // 14. Home storage offline sync merge & deletedIds tombstones
+      test('mergeAppData merges offline homeContainers and respects deletedIds tombstones', function () {
+        const base = LH.storage.createInitialData();
+        const local = Object.assign({}, base, {
+          updatedAt: '2026-12-08T12:00:00Z',
+          deletedIds: { old_box: '2026-12-08T12:00:00Z' },
+          homeContainers: [
+            { id: 'box_a', name: '储藏室1号箱子', category: '箱子', items: [{ id: 'i1', name: '靴子' }], createdAt: '2026-12-08T11:00:00Z', updatedAt: '2026-12-08T12:00:00Z' }
+          ]
+        });
+        const remote = Object.assign({}, base, {
+          updatedAt: '2026-12-08T11:30:00Z',
+          homeContainers: [
+            { id: 'old_box', name: '旧箱子', category: '箱子', items: [], createdAt: '2026-12-08T10:00:00Z', updatedAt: '2026-12-08T10:30:00Z' },
+            { id: 'box_b', name: '客厅柜子', category: '柜子', items: [{ id: 'i2', name: '工具箱' }], createdAt: '2026-12-08T11:20:00Z', updatedAt: '2026-12-08T11:20:00Z' }
+          ]
+        });
+        const merged = LH.logic.mergeAppData(local, remote);
+        assert(merged.homeContainers.length === 2, 'Keeps box_a and box_b, drops old_box');
+        assert(!merged.homeContainers.find(function (c) { return c.id === 'old_box'; }), 'Tombstone respected');
+      });
+
+      // 15. Smart Life switch datapoint filter
+      test('extractTuyaSwitchCodes keeps boolean switch* DPs and filters out non-switch DPs', function () {
+        const res = LH.logic.extractTuyaSwitchCodes([
+          { code: 'switch_1', value: true },
+          { code: 'countdown_1', value: 0 },
+          { code: 'switch_2', value: false },
+          { code: 'bright_value', value: 500 },
+          { code: 'switch_led', value: true },
+          { code: 'switch_mode', value: 'relay' }
+        ]);
+        assert(res.length === 3, 'Exactly 3 boolean switch DPs');
+        assert(res[0].code === 'switch_1' && res[0].value === true, 'switch_1=true');
+        assert(res[1].code === 'switch_2' && res[1].value === false, 'switch_2=false');
+        assert(res[2].code === 'switch_led' && res[2].value === true, 'switch_led=true');
+      });
+
+      // 16. Tuya 6-month trial status evaluator
+      test('evaluateTuyaTrialStatus classifies none, ok, renew_soon, and expired accurately', function () {
+        const now = new Date(2026, 11, 8, 12, 0, 0);
+        assert(LH.logic.evaluateTuyaTrialStatus('', now).status === 'none', 'Empty -> none');
+        const okRes = LH.logic.evaluateTuyaTrialStatus('2027-01-15', now);
+        assert(okRes.status === 'ok' && okRes.daysLeft === 38, '>20d -> ok');
+        const soonRes = LH.logic.evaluateTuyaTrialStatus('2026-12-20', now);
+        assert(soonRes.status === 'renew_soon' && soonRes.daysLeft === 12, '<=20d -> renew_soon');
+        const expRes = LH.logic.evaluateTuyaTrialStatus('2026-12-01', now);
+        assert(expRes.status === 'expired' && expRes.daysLeft === -7, '<0d -> expired');
+      });
+
+      // 17. Tuya renewal date math (+180d expiry and +165d / -15d reminder)
+      test('computeTuyaRenewalPlan and computeReminderFromExpiry produce exact +180d expiry and -15d reminder', function () {
+        const base = new Date(2026, 11, 8, 9, 30, 0);
+        const plan = LH.logic.computeTuyaRenewalPlan(base);
+        assert(plan.trialExpiryDate === '2027-06-06', '2026-12-08 + 180d = 2027-06-06');
+        assert(plan.reminderDate === '2027-05-22', '2026-12-08 + 165d = 2027-05-22');
+
+        const fromExp = LH.logic.computeReminderFromExpiry('2027-06-06');
+        assert(fromExp.reminderDate === '2027-05-22', '2027-06-06 - 15d = 2027-05-22');
+      });
+
+      // 18. Offline merge for smartSwitches, deletedIds tombstones, and tuyaTrialMeta
+      test('mergeAppData merges smartSwitches with deletedIds tombstones and newer tuyaTrialMeta', function () {
+        const base = LH.storage.createInitialData();
+        const local = Object.assign({}, base, {
+          updatedAt: '2026-12-08T12:00:00Z',
+          deletedIds: { sw_del: '2026-12-08T12:00:00Z' },
+          smartSwitches: [
+            { id: 'sw_local', name: '客厅灯', deviceId: 'bf111', dpCode: 'switch_1', lastState: true, createdAt: '2026-12-08T10:00:00Z', updatedAt: '2026-12-08T12:00:00Z' }
+          ],
+          tuyaTrialMeta: {
+            edgeFunctionName: 'tuya-switch',
+            trialExpiryDate: '2027-06-06',
+            renewalReminderId: 'rem_1',
+            updatedAt: '2026-12-08T12:00:00Z'
+          }
+        });
+        const remote = Object.assign({}, base, {
+          updatedAt: '2026-12-08T11:30:00Z',
+          smartSwitches: [
+            { id: 'sw_del', name: '旧插座', deviceId: 'bf999', dpCode: 'switch_1', lastState: false, createdAt: '2026-12-08T09:00:00Z', updatedAt: '2026-12-08T10:00:00Z' },
+            { id: 'sw_remote', name: '卧室灯', deviceId: 'bf222', dpCode: 'switch_1', lastState: false, createdAt: '2026-12-08T11:00:00Z', updatedAt: '2026-12-08T11:30:00Z' }
+          ],
+          tuyaTrialMeta: {
+            edgeFunctionName: 'tuya-switch',
+            trialExpiryDate: '2027-01-01',
+            renewalReminderId: 'rem_old',
+            updatedAt: '2026-12-08T10:00:00Z'
+          }
+        });
+        const merged = LH.logic.mergeAppData(local, remote);
+        assert(merged.smartSwitches.length === 2, 'Keeps sw_local and sw_remote, drops sw_del');
+        assert(!merged.smartSwitches.find(function (s) { return s.id === 'sw_del'; }), 'Deleted switch stays deleted');
+        assert(merged.tuyaTrialMeta.trialExpiryDate === '2027-06-06', 'Keeps newer tuyaTrialMeta expiry');
+        assert(merged.tuyaTrialMeta.renewalReminderId === 'rem_1', 'Keeps newer renewalReminderId');
+      });
+
       const summary = document.getElementById('summary');
       summary.textContent = 'Result: ' + passed + ' PASSED, ' + failed + ' FAILED';
       summary.className = failed === 0 ? 'pass' : 'fail';

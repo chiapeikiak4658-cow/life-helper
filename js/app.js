@@ -6,6 +6,8 @@
   const TAB_TITLES = {
     compare: '购物比价',
     pantry: '冰箱零食先吃清单',
+    home: '家里物品管理',
+    switches: '智能开关',
     reminders: '自订提醒'
   };
 
@@ -32,6 +34,15 @@
   let pantryLocFilter = '全部';
   let selectedPantryLoc = '冷藏';
   let pantrySortBy = 'expiry';
+
+  // 家里物品管理状态
+  let homeCatFilter = '全部';
+  let selectedContainerCat = '箱子';
+
+  // 智能开关状态
+  let switchRoomFilter = '全部';
+  let busySwitchIds = {};
+  let tuyaTrialHighlighted = false;
 
   // 自订提醒与响铃引擎状态
   let selectedAdvanceMin = 0;
@@ -92,7 +103,7 @@
   function switchTab(tab) {
     activeTab = tab;
     $('header-title').textContent = TAB_TITLES[tab] || '牛牛生活小管家';
-    ['compare', 'pantry', 'reminders'].forEach(function (t) {
+    ['compare', 'pantry', 'home', 'switches', 'reminders'].forEach(function (t) {
       $('tab-' + t).classList.toggle('hidden', t !== tab);
     });
     document.querySelectorAll('.nav-tab').forEach(function (btn) {
@@ -528,7 +539,590 @@
     listEl.innerHTML = filtered.map(renderPantryItemCard).join('');
   }
 
-  /* ==================== ③ 自订提醒：响铃 + 页面弹窗 + SW 通知 + Google 日历（无 .ics） ==================== */
+  /* ==================== ③ 家里物品管理（箱子 / 衣橱 / 柜子） ==================== */
+  function getAllContainerCategories() {
+    return Array.from(
+      new Set(LH.logic.DEFAULT_CONTAINER_CATEGORIES.concat(appData.customContainerCategories || []))
+    );
+  }
+
+  function getCategoryIcon(cat) {
+    if (cat === '箱子') return '📦';
+    if (cat === '衣橱') return '👗';
+    if (cat === '柜子') return '🗄️';
+    return '🏷️';
+  }
+
+  function renderContainerFormCatChips() {
+    const cats = getAllContainerCategories();
+    $('container-form-cat-chips').innerHTML = cats.map(function (cat) {
+      return (
+        '<button type="button" class="chip-btn' + (selectedContainerCat === cat ? ' active' : '') + '" data-container-form-cat="' + esc(cat) + '">' +
+          esc(getCategoryIcon(cat) + ' ' + cat) +
+        '</button>'
+      );
+    }).join('');
+  }
+
+  function openAddContainerModal() {
+    $('container-edit-id').value = '';
+    $('container-modal-title').textContent = '新增家里收纳位置';
+    $('container-name').value = '';
+    $('container-room').value = '';
+    $('container-custom-cat').value = '';
+    $('container-items-label').textContent = '里面放了什么（支持多个，用顿号、逗号或换行隔开）';
+    $('container-items-input').value = '';
+    selectedContainerCat = '箱子';
+    renderContainerFormCatChips();
+    openModal('modal-container');
+  }
+
+  function openEditContainerModal(id) {
+    const c = (appData.homeContainers || []).find(function (x) { return x.id === id; });
+    if (!c) return;
+    $('container-edit-id').value = c.id;
+    $('container-modal-title').textContent = '编辑收纳位置';
+    $('container-name').value = c.name || '';
+    $('container-room').value = c.room || '';
+    $('container-custom-cat').value = '';
+    $('container-items-label').textContent = '追加更多物品（选填，原清单会保留）';
+    $('container-items-input').value = '';
+    selectedContainerCat = c.category || '箱子';
+    renderContainerFormCatChips();
+    openModal('modal-container');
+  }
+
+  function renderHomeStorage() {
+    const allCats = ['全部'].concat(getAllContainerCategories());
+    $('home-category-filters').innerHTML = allCats.map(function (cat) {
+      return (
+        '<button type="button" class="chip-btn' + (homeCatFilter === cat ? ' active' : '') + '" data-home-cat-filter="' + esc(cat) + '">' +
+          esc(cat) +
+        '</button>'
+      );
+    }).join('');
+
+    const search = ($('home-search').value || '').trim();
+    const list = LH.logic.filterHomeContainers(appData.homeContainers || [], homeCatFilter, search);
+    const listEl = $('home-containers-list');
+
+    if (!list.length) {
+      listEl.innerHTML =
+        '<div class="empty-box">' +
+          '<div class="empty-title">' + (search ? '没有找到匹配的物品或箱子' : '还没有家里收纳记录') + '</div>' +
+          '<div class="empty-sub">' +
+            (search
+              ? '试试别的关键词，或切换上方「全部」分类查看。'
+              : '点击右上角「＋ 新增收纳」，建立「储藏室1号箱子」「衣橱」「柜子」并把里面的物品列出来！') +
+          '</div>' +
+        '</div>';
+      return;
+    }
+
+    listEl.innerHTML = list.map(function (c) {
+      const matchedSet = {};
+      (c.matchedItemIds || []).forEach(function (id) { matchedSet[id] = true; });
+      const itemsHtml = c.items.length
+        ? '<div class="storage-items-list">' +
+            c.items.map(function (it) {
+              return (
+                '<span class="storage-item-tag' + (matchedSet[it.id] ? ' matched' : '') + '">' +
+                  '<span>' + esc(it.name) + '</span>' +
+                  '<button type="button" class="storage-item-del" data-home-item-del="' + esc(c.id + '|' + it.id) + '" title="移出此物品" aria-label="删除' + esc(it.name) + '">×</button>' +
+                '</span>'
+              );
+            }).join('') +
+          '</div>'
+        : '<div style="font-size:12.5px;color:var(--text-muted);">箱子/柜子里还是空的，在下面直接添加物品吧</div>';
+
+      return (
+        '<div class="card container-card">' +
+          '<div class="container-head">' +
+            '<div style="min-width:0;flex:1;">' +
+              '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                '<span class="badge badge-fresh">' + esc(getCategoryIcon(c.category) + ' ' + c.category) + '</span>' +
+                '<h3 class="container-title">' + esc(c.name) + '</h3>' +
+              '</div>' +
+              '<div class="container-sub">' +
+                (c.room ? '📍 ' + esc(c.room) + ' · ' : '') +
+                '共 ' + c.items.length + ' 件物品' +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+              '<button type="button" class="btn btn-outline btn-xs" data-home-edit="' + esc(c.id) + '">编辑</button>' +
+              '<button type="button" class="btn btn-danger-soft btn-xs" data-home-del="' + esc(c.id) + '">删除</button>' +
+            '</div>' +
+          '</div>' +
+          itemsHtml +
+          '<form class="inline-add-row" data-home-quick-add="' + esc(c.id) + '">' +
+            '<input type="text" class="input" placeholder="添加物品（如：冬天衣服、靴子）" />' +
+            '<button type="submit" class="btn btn-secondary btn-sm">＋ 加物品</button>' +
+          '</form>' +
+        '</div>'
+      );
+    }).join('');
+  }
+
+  /* ==================== ④ 智能开关（Smart Life / 涂鸦 Wi-Fi 控制） ==================== */
+  function getTuyaTrialMeta() {
+    return LH.logic.normalizeTuyaTrialMeta(appData && appData.tuyaTrialMeta);
+  }
+
+  function getTuyaFunctionName() {
+    return getTuyaTrialMeta().edgeFunctionName || 'tuya-switch';
+  }
+
+  function upsertTuyaRenewalReminder(prev, expiryDateStr, nowISO) {
+    const plan = LH.logic.computeReminderFromExpiry(expiryDateStr);
+    const meta = LH.logic.normalizeTuyaTrialMeta(prev.tuyaTrialMeta);
+    const existingId = meta.renewalReminderId;
+    const reminders = prev.reminders || [];
+    const existing = existingId
+      ? reminders.find(function (r) { return r.id === existingId; })
+      : null;
+
+    const targetId = existing ? existing.id : LH.storage.uid('rem');
+    const reminderFields = {
+      title: '🔔 涂鸦 Smart Life 免费版续期提醒',
+      body: '涂鸦免费版（IoT Core）还有约 15 天到期！点下方链接登录 iot.tuya.com → Cloud Services → IoT Core → Extend Trial Period，30 秒免费延长 6 个月。',
+      triggerAtISO: plan.reminderTriggerAtISO,
+      advanceMinutes: 1440,
+      attachmentUrl: 'https://iot.tuya.com/cloud/products',
+      completed: false,
+      notifiedAdvanceAt: undefined,
+      notifiedOnTimeAt: undefined,
+      updatedAt: nowISO
+    };
+
+    const nextReminders = existing
+      ? reminders.map(function (r) {
+          return r.id === targetId ? Object.assign({}, r, reminderFields) : r;
+        })
+      : [Object.assign({ id: targetId, createdAt: nowISO }, reminderFields)].concat(reminders);
+
+    return {
+      renewalReminderId: targetId,
+      reminderDate: plan.reminderDate,
+      reminders: nextReminders
+    };
+  }
+
+  function applyTuyaTrialExpiry(expiryDateStr, isMarkRenewedToday) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(expiryDateStr || ''))) {
+      showToast('请选择有效的过期日期');
+      return;
+    }
+    const nowISO = new Date().toISOString();
+    let savedRemDate = '';
+
+    mutateData(function (prev) {
+      const remRes = upsertTuyaRenewalReminder(prev, expiryDateStr, nowISO);
+      savedRemDate = remRes.reminderDate;
+      const prevMeta = LH.logic.normalizeTuyaTrialMeta(prev.tuyaTrialMeta);
+      return Object.assign({}, prev, {
+        tuyaTrialMeta: Object.assign({}, prevMeta, {
+          trialExpiryDate: expiryDateStr,
+          renewalReminderId: remRes.renewalReminderId,
+          updatedAt: nowISO
+        }),
+        reminders: remRes.reminders
+      });
+    });
+
+    tuyaTrialHighlighted = false;
+    const expiryInput = $('tuya-trial-expiry');
+    if (expiryInput) expiryInput.value = expiryDateStr;
+
+    showToast(
+      (isMarkRenewedToday ? '已登记今日开通/续期（+6 个月），' : '已保存涂鸦到期日，') +
+      '将在 ' + savedRemDate + ' 自动提醒你续期'
+    );
+  }
+
+  function renderSwitchDpChips() {
+    const curVal = ($('switch-dp-code').value || '').trim();
+    $('switch-dp-chips').innerHTML = LH.logic.SWITCH_DP_PRESETS.map(function (item) {
+      return (
+        '<button type="button" class="chip-btn' + (curVal === item.code ? ' active' : '') + '" data-switch-dp="' + esc(item.code) + '">' +
+          esc(item.label) +
+        '</button>'
+      );
+    }).join('');
+  }
+
+  function openAddSwitchModal() {
+    $('switch-edit-id').value = '';
+    $('switch-modal-title').textContent = '添加 Wi-Fi 开关';
+    $('switch-name').value = '';
+    $('switch-room').value = '';
+    $('switch-device-id').value = '';
+    $('switch-dp-code').value = 'switch_1';
+    renderSwitchDpChips();
+    openModal('modal-switch');
+  }
+
+  function openEditSwitchModal(id) {
+    const sw = (appData.smartSwitches || []).find(function (s) { return s.id === id; });
+    if (!sw) return;
+    $('switch-edit-id').value = sw.id;
+    $('switch-modal-title').textContent = '编辑 Wi-Fi 开关';
+    $('switch-name').value = sw.name || '';
+    $('switch-room').value = sw.room || '';
+    $('switch-device-id').value = sw.deviceId || '';
+    $('switch-dp-code').value = sw.dpCode || 'switch_1';
+    renderSwitchDpChips();
+    openModal('modal-switch');
+  }
+
+  function openTuyaSetupModal() {
+    const meta = getTuyaTrialMeta();
+    $('tuya-fn-name').value = meta.edgeFunctionName || 'tuya-switch';
+    $('tuya-trial-expiry').value = meta.trialExpiryDate || '';
+    const pingBox = $('tuya-ping-result');
+    pingBox.classList.add('hidden');
+    pingBox.textContent = '';
+    openModal('modal-tuya-setup');
+  }
+
+  function renderSwitches() {
+    if (!appData) return;
+    const switches = appData.smartSwitches || [];
+    const syncStatus = LH.sync.getStatus();
+    const isSignedIn = Boolean(syncStatus && syncStatus.email);
+    const meta = getTuyaTrialMeta();
+
+    $('switch-auth-banner').classList.toggle('hidden', isSignedIn);
+
+    const connEl = $('switch-conn-status');
+    if (!isSignedIn) {
+      connEl.textContent = '🔒 未登录云端账号（可先本地添加/整理开关，登录后即可远程控制）';
+    } else if (!syncStatus.isOnline) {
+      connEl.textContent = '📶 当前离线（联网后即可控制 Wi-Fi 开关）';
+    } else {
+      connEl.textContent = '🟢 云端就绪（函数：' + meta.edgeFunctionName + ' · 共 ' + switches.length + ' 个开关）';
+    }
+
+    const trial = LH.logic.evaluateTuyaTrialStatus(meta.trialExpiryDate);
+    const trialBar = $('tuya-trial-bar');
+    const stateCls = (trial.status === 'expired' || tuyaTrialHighlighted)
+      ? ' expired'
+      : (trial.status === 'renew_soon' ? ' renew-soon' : (trial.status === 'ok' ? ' ok' : ''));
+    trialBar.className = 'tuya-trial-bar' + stateCls;
+
+    $('tuya-trial-text').textContent = trial.hasDate
+      ? ('📅 ' + trial.label + '（到期日：' + meta.trialExpiryDate + '）')
+      : ('📅 涂鸦每 6 个月需免费延期：' + trial.label);
+    $('btn-tuya-quick-renew').textContent = trial.hasDate ? '✅ 我刚续期了(+6月)' : '⏰ 设5.5月提醒';
+
+    const roomSet = new Set();
+    switches.forEach(function (s) {
+      const r = String(s.room || '').trim();
+      if (r) roomSet.add(r);
+    });
+    const rooms = Array.from(roomSet);
+    if (switchRoomFilter !== '全部' && rooms.indexOf(switchRoomFilter) === -1) {
+      switchRoomFilter = '全部';
+    }
+
+    const roomBox = $('switch-room-filters');
+    if (rooms.length) {
+      roomBox.classList.remove('hidden');
+      roomBox.innerHTML = ['全部'].concat(rooms).map(function (r) {
+        return (
+          '<button type="button" class="chip-btn' + (switchRoomFilter === r ? ' active' : '') + '" data-switch-room="' + esc(r) + '">' +
+            esc(r) +
+          '</button>'
+        );
+      }).join('');
+    } else {
+      roomBox.classList.add('hidden');
+      roomBox.innerHTML = '';
+    }
+
+    const q = ($('switch-search').value || '').trim().toLowerCase();
+    const filtered = switches.filter(function (s) {
+      if (switchRoomFilter !== '全部' && String(s.room || '').trim() !== switchRoomFilter) return false;
+      if (!q) return true;
+      return (
+        String(s.name || '').toLowerCase().indexOf(q) !== -1 ||
+        String(s.room || '').toLowerCase().indexOf(q) !== -1 ||
+        String(s.deviceId || '').toLowerCase().indexOf(q) !== -1 ||
+        String(s.dpCode || '').toLowerCase().indexOf(q) !== -1
+      );
+    });
+
+    const listEl = $('switches-list');
+    if (!filtered.length) {
+      listEl.innerHTML =
+        '<div class="empty-box">' +
+          '<div class="empty-title">' + (switches.length ? '没有找到匹配的开关' : '还没有添加 Smart Life 开关') + '</div>' +
+          '<div class="empty-sub">' +
+            (switches.length
+              ? '试试其他关键词或切换「全部」房间查看。'
+              : '完成一次性绑定后，点上方「🔍 自动同步设备」即可导入 Smart Life 开关，也可点右上角「＋ 添加开关」手动添加！') +
+          '</div>' +
+        '</div>';
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(function (sw) {
+      const isBusy = Boolean(busySwitchIds[sw.id]);
+      const isOn = sw.lastState === true;
+      const isOff = sw.lastState === false;
+      const dotCls = isOn ? 'on' : (isOff ? 'off' : 'unknown');
+      const btnCls = isBusy ? 'is-busy' : (isOn ? 'is-on' : 'is-off');
+
+      let btnMainText = '⚡ 点此开启';
+      let btnSubText = '状态待刷新';
+      if (isBusy) {
+        btnMainText = '切换中...';
+        btnSubText = '请稍候';
+      } else if (isOn) {
+        btnMainText = '💡 已开启';
+        btnSubText = '点击关闭';
+      } else if (isOff) {
+        btnMainText = '⭘ 已关闭';
+        btnSubText = '点击开启';
+      }
+
+      const onlineBadge = sw.online === false
+        ? '<span class="badge badge-expired">离线</span>'
+        : (sw.online === true ? '<span class="badge badge-fresh">在线</span>' : '');
+
+      const checkedStr = sw.lastCheckedAt
+        ? ('更新：' + new Date(sw.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+        : '尚未同步实时状态';
+
+      return (
+        '<div class="card switch-card">' +
+          '<div class="switch-main-row">' +
+            '<div class="switch-left">' +
+              '<span class="switch-power-dot ' + dotCls + '" aria-hidden="true"></span>' +
+              '<div class="switch-info">' +
+                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                  '<h3 class="switch-title">' + esc(sw.name) + '</h3>' +
+                  onlineBadge +
+                '</div>' +
+                '<div class="switch-meta">' +
+                  (sw.room ? '<span>📍 ' + esc(sw.room) + '</span>' : '') +
+                  '<span>DP: ' + esc(sw.dpCode || 'switch_1') + '</span>' +
+                  '<span>ID: ' + esc(sw.deviceId) + '</span>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<button type="button" class="switch-toggle-btn ' + btnCls + '" data-switch-toggle="' + esc(sw.id) + '"' + (isBusy ? ' disabled' : '') + '>' +
+              '<span>' + btnMainText + '</span>' +
+              '<small>' + btnSubText + '</small>' +
+            '</button>' +
+          '</div>' +
+          '<div class="switch-card-footer">' +
+            '<span>' + esc(checkedStr) + '</span>' +
+            '<div style="display:flex;gap:6px;">' +
+              '<button type="button" class="btn btn-outline btn-xs" data-switch-edit="' + esc(sw.id) + '">✏ 编辑</button>' +
+              '<button type="button" class="btn btn-danger-soft btn-xs" data-switch-del="' + esc(sw.id) + '">删除</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+  }
+
+  async function handleToggleSwitch(switchId) {
+    const sw = (appData.smartSwitches || []).find(function (s) { return s.id === switchId; });
+    if (!sw || busySwitchIds[switchId]) return;
+
+    const targetVal = sw.lastState === true ? false : true;
+    busySwitchIds[switchId] = true;
+    renderSwitches();
+
+    try {
+      await LH.sync.callEdgeFunction(getTuyaFunctionName(), {
+        action: 'toggle',
+        deviceId: sw.deviceId,
+        code: sw.dpCode || 'switch_1',
+        value: targetVal
+      });
+
+      const nowISO = new Date().toISOString();
+      mutateData(function (prev) {
+        return Object.assign({}, prev, {
+          smartSwitches: (prev.smartSwitches || []).map(function (item) {
+            if (item.id !== switchId) return item;
+            return Object.assign({}, item, {
+              lastState: targetVal,
+              online: true,
+              lastCheckedAt: nowISO,
+              updatedAt: nowISO
+            });
+          })
+        });
+      });
+      tuyaTrialHighlighted = false;
+      showToast((targetVal ? '已开启「' : '已关闭「') + sw.name + '」');
+    } catch (err) {
+      const msg = (err && err.message) || '操作开关失败';
+      if (msg.indexOf('试用已到期') !== -1 || msg.indexOf('28841002') !== -1) {
+        tuyaTrialHighlighted = true;
+      }
+      showToast(msg);
+    } finally {
+      delete busySwitchIds[switchId];
+      renderSwitches();
+    }
+  }
+
+  async function handleRefreshSwitches() {
+    const switches = appData.smartSwitches || [];
+    if (!switches.length) {
+      return showToast('请先点「🔍 自动同步设备」或手动添加开关');
+    }
+    const uniqueIds = Array.from(new Set(switches.map(function (s) { return s.deviceId; }).filter(Boolean)));
+    try {
+      showToast('正在刷新开关状态...');
+      const res = await LH.sync.callEdgeFunction(getTuyaFunctionName(), {
+        action: 'status',
+        deviceIds: uniqueIds,
+        includeDetails: true
+      });
+      const devMap = (res && res.devices) || {};
+      const nowISO = new Date().toISOString();
+
+      mutateData(function (prev) {
+        return Object.assign({}, prev, {
+          smartSwitches: (prev.smartSwitches || []).map(function (s) {
+            const devInfo = devMap[s.deviceId];
+            if (!devInfo) return s;
+            const dp = (devInfo.switches || []).find(function (x) {
+              return x.code === (s.dpCode || 'switch_1');
+            });
+            return Object.assign({}, s, {
+              lastState: dp ? dp.value : s.lastState,
+              online: typeof devInfo.online === 'boolean' ? devInfo.online : s.online,
+              lastCheckedAt: nowISO,
+              updatedAt: nowISO
+            });
+          })
+        });
+      });
+      tuyaTrialHighlighted = false;
+      showToast('开关实时状态已更新');
+    } catch (err) {
+      const msg = (err && err.message) || '刷新状态失败';
+      if (msg.indexOf('试用已到期') !== -1 || msg.indexOf('28841002') !== -1) {
+        tuyaTrialHighlighted = true;
+        renderSwitches();
+      }
+      showToast(msg);
+    }
+  }
+
+  async function handleDiscoverDevices() {
+    try {
+      showToast('正在从涂鸦 / Smart Life 同步设备...');
+      const res = await LH.sync.callEdgeFunction(getTuyaFunctionName(), { action: 'discover' });
+      const remoteDevices = Array.isArray(res && res.devices) ? res.devices : [];
+      if (!remoteDevices.length) {
+        return showToast('暂未查到设备，请确认涂鸦项目已关联 Smart Life App 且数据中心选对');
+      }
+
+      const nowISO = new Date().toISOString();
+      let importedCount = 0;
+      let updatedCount = 0;
+
+      mutateData(function (prev) {
+        const current = (prev.smartSwitches || []).slice();
+
+        remoteDevices.forEach(function (dev) {
+          const dps = Array.isArray(dev.switches) ? dev.switches : [];
+          dps.forEach(function (dp) {
+            const matchIdx = current.findIndex(function (s) {
+              return s.deviceId === dev.deviceId && (s.dpCode || 'switch_1') === dp.code;
+            });
+            if (matchIdx !== -1) {
+              current[matchIdx] = Object.assign({}, current[matchIdx], {
+                lastState: dp.value,
+                online: dev.online,
+                lastCheckedAt: nowISO,
+                updatedAt: nowISO
+              });
+              updatedCount += 1;
+            } else {
+              const displayName = dps.length > 1 ? (dev.name + ' (' + dp.code + ')') : dev.name;
+              current.unshift({
+                id: LH.storage.uid('sw'),
+                name: displayName,
+                room: '',
+                deviceId: dev.deviceId,
+                dpCode: dp.code,
+                lastState: dp.value,
+                online: dev.online,
+                lastCheckedAt: nowISO,
+                createdAt: nowISO,
+                updatedAt: nowISO
+              });
+              importedCount += 1;
+            }
+          });
+        });
+
+        return Object.assign({}, prev, { smartSwitches: current });
+      });
+
+      tuyaTrialHighlighted = false;
+      if (importedCount === 0 && updatedCount === 0) {
+        showToast('已联网，但设备里暂未找到可控制的 switch 开关按键（可尝试手动添加）');
+      } else {
+        showToast('同步完成：新增 ' + importedCount + ' 个，更新 ' + updatedCount + ' 个开关');
+      }
+    } catch (err) {
+      const msg = (err && err.message) || '同步设备失败';
+      if (msg.indexOf('试用已到期') !== -1 || msg.indexOf('28841002') !== -1) {
+        tuyaTrialHighlighted = true;
+        renderSwitches();
+      }
+      showToast(msg);
+    }
+  }
+
+  async function handlePingTuya() {
+    const fnInputVal = ($('tuya-fn-name').value || '').trim() || 'tuya-switch';
+    const currentMeta = getTuyaTrialMeta();
+    if (fnInputVal !== currentMeta.edgeFunctionName) {
+      const nowISO = new Date().toISOString();
+      mutateData(function (prev) {
+        return Object.assign({}, prev, {
+          tuyaTrialMeta: Object.assign({}, LH.logic.normalizeTuyaTrialMeta(prev.tuyaTrialMeta), {
+            edgeFunctionName: fnInputVal,
+            updatedAt: nowISO
+          })
+        });
+      });
+    }
+
+    const box = $('tuya-ping-result');
+    box.classList.remove('hidden');
+    box.style.background = 'var(--subtle)';
+    box.style.color = 'var(--text-secondary)';
+    box.style.border = '1px solid var(--border)';
+    box.textContent = '⏳ 正在测试 Supabase 函数与涂鸦云连接...';
+
+    try {
+      const res = await LH.sync.callEdgeFunction(fnInputVal, { action: 'ping' });
+      box.style.background = 'var(--success-soft)';
+      box.style.color = 'var(--success)';
+      box.style.border = '1px solid #a9d6bc';
+      box.textContent =
+        '✅ 云端连接成功！数据中心：' + (res.baseUrl || '-') +
+        (res.userEmail ? (' · 当前登录：' + res.userEmail) : '');
+    } catch (err) {
+      box.style.background = 'var(--danger-soft)';
+      box.style.color = 'var(--danger)';
+      box.style.border = '1px solid #f5b7b1';
+      box.textContent = '❌ ' + ((err && err.message) || '测试连接失败');
+    }
+  }
+
+  /* ==================== ⑤ 自订提醒：响铃 + 页面弹窗 + SW 通知 + Google 日历（无 .ics） ==================== */
   function unlockAudioContext() {
     try {
       const AC = global.AudioContext || global.webkitAudioContext;
@@ -896,11 +1490,14 @@
     const loggedIn = Boolean(status.email);
     $('sync-auth-logged-in').classList.toggle('hidden', !loggedIn);
     $('sync-auth-logged-out').classList.toggle('hidden', loggedIn);
+    renderSwitches();
   }
 
   function renderAll() {
     renderCompare();
     renderPantry();
+    renderHomeStorage();
+    renderSwitches();
     renderReminders();
   }
 
@@ -1122,7 +1719,197 @@
       showToast(editId ? '食品已更新' : '已加入冰箱清单');
     });
 
-    // ③ 自订提醒与响铃弹窗事件
+    // ③ 家里物品管理事件
+    $('home-search').addEventListener('input', renderHomeStorage);
+    $('btn-open-add-container').addEventListener('click', openAddContainerModal);
+
+    $('btn-add-container-cat').addEventListener('click', function () {
+      const val = $('container-custom-cat').value.trim();
+      if (!val) return;
+      if (getAllContainerCategories().indexOf(val) === -1) {
+        mutateData(function (prev) {
+          return Object.assign({}, prev, {
+            customContainerCategories: (prev.customContainerCategories || []).concat([val])
+          });
+        });
+      }
+      selectedContainerCat = val;
+      $('container-custom-cat').value = '';
+      renderContainerFormCatChips();
+    });
+
+    $('container-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const editId = $('container-edit-id').value;
+      const name = $('container-name').value.trim();
+      const room = $('container-room').value.trim();
+      const batchNames = LH.logic.parseItemBatchInput($('container-items-input').value);
+      if (!name) return showToast('请填写箱子或柜子名称');
+
+      const nowISO = new Date().toISOString();
+      const newItems = batchNames.map(function (itemName) {
+        return { id: LH.storage.uid('hi'), name: itemName };
+      });
+
+      mutateData(function (prev) {
+        const list = prev.homeContainers || [];
+        const nextContainers = editId
+          ? list.map(function (c) {
+              if (c.id !== editId) return c;
+              return Object.assign({}, c, {
+                name: name,
+                category: selectedContainerCat,
+                room: room,
+                items: (c.items || []).concat(newItems),
+                updatedAt: nowISO
+              });
+            })
+          : [
+              {
+                id: LH.storage.uid('box'),
+                name: name,
+                category: selectedContainerCat,
+                room: room,
+                items: newItems,
+                createdAt: nowISO,
+                updatedAt: nowISO
+              }
+            ].concat(list);
+        return Object.assign({}, prev, { homeContainers: nextContainers });
+      });
+
+      closeModal('modal-container');
+      showToast(editId ? '收纳信息已更新' : '已保存收纳位置');
+    });
+
+    document.addEventListener('submit', function (e) {
+      const form = e.target;
+      if (form && form.hasAttribute('data-home-quick-add')) {
+        e.preventDefault();
+        const containerId = form.getAttribute('data-home-quick-add');
+        const input = form.querySelector('input');
+        const batchNames = LH.logic.parseItemBatchInput(input ? input.value : '');
+        if (!batchNames.length) return showToast('请先输入物品名称');
+
+        const nowISO = new Date().toISOString();
+        const added = batchNames.map(function (n) {
+          return { id: LH.storage.uid('hi'), name: n };
+        });
+
+        mutateData(function (prev) {
+          return Object.assign({}, prev, {
+            homeContainers: (prev.homeContainers || []).map(function (c) {
+              if (c.id !== containerId) return c;
+              return Object.assign({}, c, {
+                items: (c.items || []).concat(added),
+                updatedAt: nowISO
+              });
+            })
+          });
+        });
+
+        if (input) input.value = '';
+        showToast('已添加 ' + added.length + ' 件物品');
+      }
+    });
+
+    // ④ 智能开关事件
+    $('switch-search').addEventListener('input', renderSwitches);
+    $('btn-open-add-switch').addEventListener('click', openAddSwitchModal);
+    $('btn-open-tuya-setup').addEventListener('click', openTuyaSetupModal);
+    $('btn-switch-go-login').addEventListener('click', function () {
+      const m = LH.sync.getMeta();
+      $('sync-sb-url').value = m.config.supabaseUrl || '';
+      $('sync-sb-key').value = m.config.supabaseAnonKey || '';
+      renderSyncStatus(LH.sync.getStatus());
+      openModal('modal-sync');
+    });
+    $('btn-switches-refresh').addEventListener('click', handleRefreshSwitches);
+    $('btn-switches-discover').addEventListener('click', handleDiscoverDevices);
+    $('switch-dp-code').addEventListener('input', renderSwitchDpChips);
+
+    $('btn-tuya-quick-renew').addEventListener('click', function () {
+      const plan = LH.logic.computeTuyaRenewalPlan(new Date());
+      applyTuyaTrialExpiry(plan.trialExpiryDate, true);
+    });
+
+    $('btn-save-tuya-meta').addEventListener('click', function () {
+      const fnName = ($('tuya-fn-name').value || '').trim() || 'tuya-switch';
+      const nowISO = new Date().toISOString();
+      mutateData(function (prev) {
+        return Object.assign({}, prev, {
+          tuyaTrialMeta: Object.assign({}, LH.logic.normalizeTuyaTrialMeta(prev.tuyaTrialMeta), {
+            edgeFunctionName: fnName,
+            updatedAt: nowISO
+          })
+        });
+      });
+      showToast('已保存函数名：' + fnName);
+    });
+
+    $('btn-tuya-ping').addEventListener('click', handlePingTuya);
+
+    $('btn-tuya-save-expiry').addEventListener('click', function () {
+      applyTuyaTrialExpiry($('tuya-trial-expiry').value, false);
+    });
+
+    $('btn-tuya-mark-renewed').addEventListener('click', function () {
+      const plan = LH.logic.computeTuyaRenewalPlan(new Date());
+      applyTuyaTrialExpiry(plan.trialExpiryDate, true);
+    });
+
+    $('switch-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const editId = $('switch-edit-id').value;
+      const name = $('switch-name').value.trim();
+      const room = $('switch-room').value.trim();
+      const deviceId = $('switch-device-id').value.trim();
+      const dpCode = $('switch-dp-code').value.trim() || 'switch_1';
+
+      if (!name) return showToast('请填写开关名称');
+      if (!/^[a-zA-Z0-9_-]{4,64}$/.test(deviceId)) {
+        return showToast('Device ID 格式不正确（通常为字母与数字，至少 4 位）');
+      }
+      if (!/^[a-zA-Z0-9_]{1,40}$/.test(dpCode)) {
+        return showToast('DP Code 格式不正确，例如 switch_1 或 switch_led');
+      }
+
+      const nowISO = new Date().toISOString();
+      mutateData(function (prev) {
+        const list = prev.smartSwitches || [];
+        const nextList = editId
+          ? list.map(function (s) {
+              if (s.id !== editId) return s;
+              return Object.assign({}, s, {
+                name: name,
+                room: room,
+                deviceId: deviceId,
+                dpCode: dpCode,
+                updatedAt: nowISO
+              });
+            })
+          : [
+              {
+                id: LH.storage.uid('sw'),
+                name: name,
+                room: room,
+                deviceId: deviceId,
+                dpCode: dpCode,
+                lastState: null,
+                online: null,
+                lastCheckedAt: '',
+                createdAt: nowISO,
+                updatedAt: nowISO
+              }
+            ].concat(list);
+        return Object.assign({}, prev, { smartSwitches: nextList });
+      });
+
+      closeModal('modal-switch');
+      showToast(editId ? '开关信息已更新' : '已添加 Wi-Fi 开关');
+    });
+
+    // ⑤ 自订提醒与响铃弹窗事件
     $('btn-open-add-reminder').addEventListener('click', openAddReminderModal);
 
     $('btn-req-web-notif').addEventListener('click', async function () {
@@ -1458,6 +2245,85 @@
             });
           });
           showToast(isEat ? '已标记为吃完了 ✅' : '已标记为丢掉了 🗑');
+          return;
+        }
+        if (btn.hasAttribute('data-home-cat-filter')) {
+          homeCatFilter = btn.getAttribute('data-home-cat-filter');
+          renderHomeStorage();
+          return;
+        }
+        if (btn.hasAttribute('data-container-form-cat')) {
+          selectedContainerCat = btn.getAttribute('data-container-form-cat');
+          renderContainerFormCatChips();
+          return;
+        }
+        if (btn.hasAttribute('data-home-edit')) {
+          openEditContainerModal(btn.getAttribute('data-home-edit'));
+          return;
+        }
+        if (btn.hasAttribute('data-home-del')) {
+          const id = btn.getAttribute('data-home-del');
+          const nowISO = new Date().toISOString();
+          mutateData(function (prev) {
+            const nextDeleted = Object.assign({}, prev.deletedIds);
+            nextDeleted[id] = nowISO;
+            return Object.assign({}, prev, {
+              deletedIds: nextDeleted,
+              homeContainers: (prev.homeContainers || []).filter(function (c) { return c.id !== id; })
+            });
+          });
+          showToast('已删除该收纳箱/柜');
+          return;
+        }
+        if (btn.hasAttribute('data-home-item-del')) {
+          const parts = btn.getAttribute('data-home-item-del').split('|');
+          const containerId = parts[0];
+          const itemId = parts[1];
+          const nowISO = new Date().toISOString();
+          mutateData(function (prev) {
+            return Object.assign({}, prev, {
+              homeContainers: (prev.homeContainers || []).map(function (c) {
+                if (c.id !== containerId) return c;
+                return Object.assign({}, c, {
+                  items: (c.items || []).filter(function (it) { return it.id !== itemId; }),
+                  updatedAt: nowISO
+                });
+              })
+            });
+          });
+          showToast('已移出该物品');
+          return;
+        }
+        if (btn.hasAttribute('data-switch-dp')) {
+          $('switch-dp-code').value = btn.getAttribute('data-switch-dp');
+          renderSwitchDpChips();
+          return;
+        }
+        if (btn.hasAttribute('data-switch-room')) {
+          switchRoomFilter = btn.getAttribute('data-switch-room');
+          renderSwitches();
+          return;
+        }
+        if (btn.hasAttribute('data-switch-toggle')) {
+          handleToggleSwitch(btn.getAttribute('data-switch-toggle'));
+          return;
+        }
+        if (btn.hasAttribute('data-switch-edit')) {
+          openEditSwitchModal(btn.getAttribute('data-switch-edit'));
+          return;
+        }
+        if (btn.hasAttribute('data-switch-del')) {
+          const id = btn.getAttribute('data-switch-del');
+          const nowISO = new Date().toISOString();
+          mutateData(function (prev) {
+            const nextDeleted = Object.assign({}, prev.deletedIds);
+            nextDeleted[id] = nowISO;
+            return Object.assign({}, prev, {
+              deletedIds: nextDeleted,
+              smartSwitches: (prev.smartSwitches || []).filter(function (s) { return s.id !== id; })
+            });
+          });
+          showToast('已删除该开关卡片');
           return;
         }
         if (btn.hasAttribute('data-rem-adv')) {

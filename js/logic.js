@@ -5,6 +5,14 @@
 
   const UNITS = ['g', 'kg', 'ml', 'l', '片', '件', '包', '瓶', '盒'];
   const DEFAULT_PANTRY_LOCATIONS = ['冷藏', '冷冻', '零食柜', '移动柜'];
+  const DEFAULT_CONTAINER_CATEGORIES = ['箱子', '衣橱', '柜子'];
+  const SWITCH_DP_PRESETS = [
+    { code: 'switch_1', label: '开关 1 (switch_1)' },
+    { code: 'switch_2', label: '开关 2 (switch_2)' },
+    { code: 'switch_3', label: '开关 3 (switch_3)' },
+    { code: 'switch_led', label: '灯具 (switch_led)' },
+    { code: 'switch', label: '插座/单开 (switch)' }
+  ];
 
   const PRESET_REGIONS = ['新加坡', '马来西亚', '中国', '欧盟', '英国', '美国'];
   const REGION_CURRENCY_MAP = {
@@ -300,7 +308,138 @@
     return '还有 ' + days + ' 天';
   }
 
-  /* ==================== ③ 离线合并同步与日历链接 ==================== */
+  /* ==================== ③ 家里物品管理（箱子 / 衣橱 / 柜子） ==================== */
+  function parseItemBatchInput(text) {
+    return String(text || '')
+      .split(/[\r\n,，、;；]+/)
+      .map(function (s) { return s.trim(); })
+      .filter(Boolean);
+  }
+
+  function filterHomeContainers(containers, categoryFilter, searchQuery) {
+    const q = String(searchQuery || '').trim().toLowerCase();
+    const cat = String(categoryFilter || '全部');
+
+    const result = [];
+    (containers || []).forEach(function (c) {
+      if (!c) return;
+      if (cat !== '全部' && c.category !== cat) return;
+      const items = Array.isArray(c.items) ? c.items : [];
+      const matchedItemIds = [];
+
+      if (q) {
+        const containerMatches =
+          String(c.name || '').toLowerCase().indexOf(q) !== -1 ||
+          String(c.room || '').toLowerCase().indexOf(q) !== -1 ||
+          String(c.category || '').toLowerCase().indexOf(q) !== -1;
+
+        items.forEach(function (it) {
+          if (String(it.name || '').toLowerCase().indexOf(q) !== -1) {
+            matchedItemIds.push(it.id);
+          }
+        });
+
+        if (!containerMatches && matchedItemIds.length === 0) {
+          return;
+        }
+      }
+
+      result.push(Object.assign({}, c, {
+        items: items,
+        matchedItemIds: matchedItemIds
+      }));
+    });
+
+    return result.sort(function (a, b) {
+      const ta = a.updatedAt || a.createdAt || '';
+      const tb = b.updatedAt || b.createdAt || '';
+      return String(tb).localeCompare(String(ta));
+    });
+  }
+
+  /* ==================== ④ 智能开关与涂鸦 6 个月续期逻辑 ==================== */
+  function extractTuyaSwitchCodes(statusList) {
+    if (!Array.isArray(statusList)) return [];
+    return statusList
+      .filter(function (item) {
+        return item &&
+          typeof item.value === 'boolean' &&
+          /^switch/i.test(String(item.code || ''));
+      })
+      .map(function (item) {
+        return {
+          code: String(item.code),
+          value: Boolean(item.value)
+        };
+      });
+  }
+
+  function evaluateTuyaTrialStatus(expiryDateStr, now) {
+    if (!expiryDateStr) {
+      return {
+        hasDate: false,
+        daysLeft: null,
+        status: 'none',
+        label: '未登记 6 个月到期日'
+      };
+    }
+    const daysLeft = getDaysUntilExpiry(expiryDateStr, now);
+    if (daysLeft < 0) {
+      return {
+        hasDate: true,
+        daysLeft: daysLeft,
+        status: 'expired',
+        label: '免费试用已过期 ' + Math.abs(daysLeft) + ' 天'
+      };
+    }
+    if (daysLeft <= 20) {
+      return {
+        hasDate: true,
+        daysLeft: daysLeft,
+        status: 'renew_soon',
+        label: '即将到期（剩 ' + daysLeft + ' 天）'
+      };
+    }
+    return {
+      hasDate: true,
+      daysLeft: daysLeft,
+      status: 'ok',
+      label: '免费期剩余 ' + daysLeft + ' 天'
+    };
+  }
+
+  function computeTuyaRenewalPlan(baseDate) {
+    const start = baseDate ? new Date(baseDate) : new Date();
+    const exp = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 180);
+    const rem = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 165, 10, 0, 0, 0);
+    return {
+      trialExpiryDate: formatLocalDate(exp),
+      reminderDate: formatLocalDate(rem),
+      reminderTriggerAtISO: rem.toISOString()
+    };
+  }
+
+  function computeReminderFromExpiry(expiryDateStr) {
+    const exp = parseLocalDate(expiryDateStr);
+    const rem = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate() - 15, 10, 0, 0, 0);
+    return {
+      reminderDate: formatLocalDate(rem),
+      reminderTriggerAtISO: rem.toISOString()
+    };
+  }
+
+  function normalizeTuyaTrialMeta(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const fn = String(r.edgeFunctionName || '').trim() || 'tuya-switch';
+    return {
+      edgeFunctionName: fn,
+      trialExpiryDate: typeof r.trialExpiryDate === 'string' ? r.trialExpiryDate : '',
+      renewalReminderId: typeof r.renewalReminderId === 'string' ? r.renewalReminderId : '',
+      updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : ''
+    };
+  }
+
+  /* ==================== ⑤ 离线合并同步与日历链接 ==================== */
   function sanitizeSupabaseUrl(url) {
     return String(url || '')
       .trim()
@@ -372,6 +511,13 @@
       ? 'MYR'
       : 'SGD';
 
+    const localMeta = normalizeTuyaTrialMeta(local.tuyaTrialMeta);
+    const remoteMeta = normalizeTuyaTrialMeta(remote.tuyaTrialMeta);
+    const pickLocalMeta = localMeta.updatedAt !== remoteMeta.updatedAt
+      ? localMeta.updatedAt > remoteMeta.updatedAt
+      : localIsNewer;
+    const chosenTrialMeta = pickLocalMeta ? localMeta : remoteMeta;
+
     return {
       updatedAt: (localIsNewer ? localUpdatedAt : remoteUpdatedAt) || new Date().toISOString(),
       deletedIds: deletedIds,
@@ -384,8 +530,12 @@
       ),
       customRegions: Array.from(new Set([].concat(remote.customRegions || [], local.customRegions || []))),
       customPantryLocations: Array.from(new Set([].concat(remote.customPantryLocations || [], local.customPantryLocations || []))),
+      customContainerCategories: Array.from(new Set([].concat(remote.customContainerCategories || [], local.customContainerCategories || []))),
       priceRecords: mergeItemList(local.priceRecords, remote.priceRecords, deletedIds),
       pantryItems: mergeItemList(local.pantryItems, remote.pantryItems, deletedIds),
+      homeContainers: mergeItemList(local.homeContainers, remote.homeContainers, deletedIds),
+      smartSwitches: mergeItemList(local.smartSwitches, remote.smartSwitches, deletedIds),
+      tuyaTrialMeta: chosenTrialMeta,
       reminders: mergeItemList(local.reminders, remote.reminders, deletedIds)
     };
   }
@@ -414,6 +564,8 @@
   LH.logic = {
     UNITS: UNITS,
     DEFAULT_PANTRY_LOCATIONS: DEFAULT_PANTRY_LOCATIONS,
+    DEFAULT_CONTAINER_CATEGORIES: DEFAULT_CONTAINER_CATEGORIES,
+    SWITCH_DP_PRESETS: SWITCH_DP_PRESETS,
     PRESET_REGIONS: PRESET_REGIONS,
     REGION_CURRENCY_MAP: REGION_CURRENCY_MAP,
     DEFAULT_EXCHANGE_RATES: DEFAULT_EXCHANGE_RATES,
@@ -437,6 +589,13 @@
     classifyExpiryStatus: classifyExpiryStatus,
     evaluatePantryItems: evaluatePantryItems,
     formatExpiryCountdown: formatExpiryCountdown,
+    parseItemBatchInput: parseItemBatchInput,
+    filterHomeContainers: filterHomeContainers,
+    extractTuyaSwitchCodes: extractTuyaSwitchCodes,
+    evaluateTuyaTrialStatus: evaluateTuyaTrialStatus,
+    computeTuyaRenewalPlan: computeTuyaRenewalPlan,
+    computeReminderFromExpiry: computeReminderFromExpiry,
+    normalizeTuyaTrialMeta: normalizeTuyaTrialMeta,
     sanitizeSupabaseUrl: sanitizeSupabaseUrl,
     mergeDeletedIds: mergeDeletedIds,
     mergeItemList: mergeItemList,

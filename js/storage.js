@@ -29,6 +29,15 @@
       expiryWarningDays: 3,
       customPantryLocations: [],
       pantryItems: [],
+      customContainerCategories: [],
+      homeContainers: [],
+      smartSwitches: [],
+      tuyaTrialMeta: {
+        edgeFunctionName: 'tuya-switch',
+        trialExpiryDate: '',
+        renewalReminderId: '',
+        updatedAt: ''
+      },
       reminders: []
     };
   }
@@ -46,6 +55,12 @@
       : (Number(raw.expiryWarningDays) >= 1 && Number(raw.expiryWarningDays) <= 90 ? Math.round(Number(raw.expiryWarningDays)) : 3);
 
     const dispCur = raw.displayUnitCurrency === 'MYR' ? 'MYR' : 'SGD';
+    const rawContainers = Array.isArray(raw.homeContainers) ? raw.homeContainers : [];
+    const normalizedContainers = rawContainers.map(function (c) {
+      return Object.assign({}, c, {
+        items: Array.isArray(c && c.items) ? c.items : []
+      });
+    });
 
     return Object.assign({}, base, raw, {
       updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : base.updatedAt,
@@ -59,6 +74,14 @@
       priceRecords: Array.isArray(raw.priceRecords) ? raw.priceRecords : [],
       customPantryLocations: Array.isArray(raw.customPantryLocations) ? raw.customPantryLocations : [],
       pantryItems: Array.isArray(raw.pantryItems) ? raw.pantryItems : [],
+      customContainerCategories: Array.isArray(raw.customContainerCategories) ? raw.customContainerCategories : [],
+      homeContainers: normalizedContainers,
+      smartSwitches: Array.isArray(raw.smartSwitches) ? raw.smartSwitches : [],
+      tuyaTrialMeta: LH.logic
+        ? LH.logic.normalizeTuyaTrialMeta(raw.tuyaTrialMeta)
+        : Object.assign({}, base.tuyaTrialMeta, raw.tuyaTrialMeta && typeof raw.tuyaTrialMeta === 'object' ? raw.tuyaTrialMeta : {}, {
+            edgeFunctionName: (raw.tuyaTrialMeta && String(raw.tuyaTrialMeta.edgeFunctionName || '').trim()) || 'tuya-switch'
+          }),
       reminders: Array.isArray(raw.reminders) ? raw.reminders : []
     });
   }
