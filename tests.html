@@ -329,6 +329,46 @@
         assert(merged.tuyaTrialMeta.renewalReminderId === 'rem_1', 'Keeps newer renewalReminderId');
       });
 
+      // 19. Pantry search across all items by name and storage location
+      test('filterPantryItems searches across all items by name and location (e.g. 移动柜)', function () {
+        const items = [
+          { id: 'p1', name: '过期酸奶', quantity: '1', location: '冷藏', expiryDate: '2026-12-01' },
+          { id: 'p2', name: '鲜牛奶', quantity: '1盒', location: '冷藏', expiryDate: '2026-12-13' },
+          { id: 'p3', name: '夹心饼干', quantity: '2袋', location: '移动柜', expiryDate: '2027-01-20' }
+        ];
+        const byName = LH.logic.filterPantryItems(items, '饼干');
+        assert(byName.length === 1 && byName[0].id === 'p3' && byName[0].location === '移动柜', 'Finds 夹心饼干 in 移动柜');
+
+        const byLoc = LH.logic.filterPantryItems(items, '移动柜');
+        assert(byLoc.length === 1 && byLoc[0].name === '夹心饼干', 'Finds item by location keyword');
+
+        const allWhenEmpty = LH.logic.filterPantryItems(items, '   ');
+        assert(allWhenEmpty.length === 3, 'Returns all items when query empty');
+      });
+
+      // 20. Home storage matches report exact container locationText and prioritize item hits
+      test('findHomeStorageMatches returns exact locationText for items and container hits', function () {
+        const containers = [
+          {
+            id: 'c1', name: '主卧衣橱', category: '衣橱', room: '主卧',
+            items: [{ id: 'i1', name: '白衬衫' }]
+          },
+          {
+            id: 'c2', name: '储藏室1号箱子', category: '箱子', room: '储藏室',
+            items: [{ id: 'i2', name: '冬天衣服' }, { id: 'i3', name: '靴子' }]
+          }
+        ];
+
+        assert(LH.logic.formatHomeContainerLocation(containers[1]) === '储藏室 · 储藏室1号箱子（箱子）', 'Formatted locationText');
+
+        const bootHits = LH.logic.findHomeStorageMatches(containers, '靴子');
+        assert(bootHits.length === 1 && bootHits[0].type === 'item', 'Finds 靴子 item hit');
+        assert(bootHits[0].itemName === '靴子' && bootHits[0].locationText === '储藏室 · 储藏室1号箱子（箱子）', 'Includes full locationText');
+
+        const roomHits = LH.logic.findHomeStorageMatches(containers, '储藏室');
+        assert(roomHits.length === 1 && roomHits[0].type === 'container' && roomHits[0].containerId === 'c2', 'Falls back to container hit when room/container matches');
+      });
+
       const summary = document.getElementById('summary');
       summary.textContent = 'Result: ' + passed + ' PASSED, ' + failed + ' FAILED';
       summary.className = failed === 0 ? 'pass' : 'fail';

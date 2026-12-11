@@ -1,13 +1,13 @@
-const CACHE_NAME = 'life-helper-pwa-v10';
+const CACHE_NAME = 'life-helper-pwa-v12';
 
 const APP_SHELL_FILES = [
   './',
   './index.html',
-  './css/styles.css?v=10',
-  './js/logic.js?v=10',
-  './js/storage.js?v=10',
-  './js/sync.js?v=10',
-  './js/app.js?v=10',
+  './css/styles.css?v=12',
+  './js/logic.js?v=12',
+  './js/storage.js?v=12',
+  './js/sync.js?v=12',
+  './js/app.js?v=12',
   './manifest.webmanifest',
   './icons/icon-192.png?v=2',
   './icons/icon-512.png?v=2'

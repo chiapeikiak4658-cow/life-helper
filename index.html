@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#1E4D3B" />
+  <meta name="theme-color" content="#0F3D2E" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="牛牛生活小管家" />
@@ -11,20 +11,24 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/png" href="icons/icon-192.png?v=2" />
   <link rel="apple-touch-icon" href="icons/icon-192.png?v=2" />
-  <link rel="stylesheet" href="css/styles.css?v=10" />
+  <link rel="stylesheet" href="css/styles.css?v=12" />
 </head>
 <body>
   <div id="splash-screen" class="splash-screen" aria-label="启动画面">
     <img src="icons/icon-512.png?v=2" class="splash-icon" alt="牛牛生活小管家" />
     <div class="splash-title">小哔的APP就是棒</div>
     <div class="splash-author">Author:小哔爸爸</div>
-    <div class="splash-version">Version 1.3.0</div>
+    <div class="splash-version">Version 1.4.0</div>
+    <div class="splash-loader" aria-hidden="true"><span></span></div>
   </div>
 
   <div class="app-shell">
     <!-- 顶部栏 -->
     <header class="top-header">
-      <h1 class="header-title" id="header-title">购物比价</h1>
+      <div class="header-brand">
+        <span class="header-eyebrow">牛牛生活小管家</span>
+        <h1 class="header-title" id="header-title">购物比价</h1>
+      </div>
       <button type="button" class="sync-pill" id="sync-status-pill">本地离线模式</button>
     </header>
 
@@ -78,6 +82,12 @@
         <button type="button" class="btn btn-primary" id="btn-open-add-pantry">＋ 添加</button>
       </div>
 
+      <div class="action-bar">
+        <input type="search" id="pantry-search" name="pantry-item-search" autocomplete="off" class="input" placeholder="搜食品名字或位置（如：牛奶、饼干、冷冻）..." />
+        <button type="button" class="btn btn-outline btn-sm hidden" id="btn-clear-pantry-search">清除</button>
+      </div>
+      <div class="search-summary-card hidden" id="pantry-search-summary"></div>
+
       <section class="warning-days-bar">
         <div class="warning-days-head">
           <span style="font-weight:700;font-size:13px;color:var(--text);">⏰ 快到期显示范围（1–90 天）：</span>
@@ -109,9 +119,11 @@
     <!-- ③ 家里物品管理（箱子 / 衣橱 / 柜子） -->
     <main class="main-content hidden" id="tab-home">
       <div class="action-bar">
-        <input type="search" id="home-search" name="home-item-search" autocomplete="off" class="input" placeholder="搜物品或箱子（如：靴子、冬天衣服）..." />
+        <input type="search" id="home-search" name="home-item-search" autocomplete="off" class="input" placeholder="搜物品名字、箱子或房间（如：靴子、冬天衣服）..." />
+        <button type="button" class="btn btn-outline btn-sm hidden" id="btn-clear-home-search">清除</button>
         <button type="button" class="btn btn-primary" id="btn-open-add-container">＋ 新增收纳</button>
       </div>
+      <div class="search-summary-card hidden" id="home-search-summary"></div>
 
       <div class="chips-scroll" id="home-category-filters"></div>
       <div id="home-containers-list" style="display:flex;flex-direction:column;gap:12px;"></div>
@@ -541,9 +553,9 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script defer src="js/logic.js?v=10"></script>
-  <script defer src="js/storage.js?v=10"></script>
-  <script defer src="js/sync.js?v=10"></script>
-  <script defer src="js/app.js?v=10"></script>
+  <script defer src="js/logic.js?v=12"></script>
+  <script defer src="js/storage.js?v=12"></script>
+  <script defer src="js/sync.js?v=12"></script>
+  <script defer src="js/app.js?v=12"></script>
 </body>
 </html>

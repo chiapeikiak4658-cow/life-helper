@@ -35,7 +35,7 @@ interface TuyaApiResponse<T = unknown> {
 
 interface SwitchDatapoint {
   code: string;
-  value: boolean;
+  value: boolean | null;
 }
 
 let cachedToken = {
@@ -244,7 +244,7 @@ function extractSwitches(statusList: unknown): SwitchDatapoint[] {
       if (!item || typeof item !== "object") return false;
       const code = String((item as Record<string, unknown>).code || "");
       const value = (item as Record<string, unknown>).value;
-      return /^switch/i.test(code) && typeof value === "boolean";
+      return (/switch|^power$/i.test(code)) && typeof value === "boolean";
     })
     .map((item) => ({
       code: String(item.code),
@@ -255,6 +255,29 @@ function extractSwitches(statusList: unknown): SwitchDatapoint[] {
 function sanitizeDeviceId(id: unknown): string {
   const s = String(id || "").trim();
   return /^[a-zA-Z0-9_-]{4,64}$/.test(s) ? s : "";
+}
+
+function isFatalTuyaError(err: unknown): boolean {
+  return err instanceof TuyaApiError && (err.code === 1004 || err.code === 28841002);
+}
+
+function extractDeviceList(res: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(res)) return res as Array<Record<string, unknown>>;
+  if (res && typeof res === "object") {
+    const obj = res as Record<string, unknown>;
+    if (Array.isArray(obj.devices)) return obj.devices as Array<Record<string, unknown>>;
+    if (Array.isArray(obj.list)) return obj.list as Array<Record<string, unknown>>;
+  }
+  return [];
+}
+
+function extractShadowProperties(res: unknown): Array<{ code: string; value: unknown }> {
+  if (Array.isArray(res)) return res as Array<{ code: string; value: unknown }>;
+  if (res && typeof res === "object") {
+    const props = (res as Record<string, unknown>).properties;
+    if (Array.isArray(props)) return props as Array<{ code: string; value: unknown }>;
+  }
+  return [];
 }
 
 async function fetchStatusMap(
@@ -273,99 +296,161 @@ async function fetchStatusMap(
     if (Array.isArray(batchResult)) {
       for (const entry of batchResult) {
         const id = String(entry?.id || entry?.device_id || "");
-        if (id && Array.isArray(entry.status)) {
+        if (id && Array.isArray(entry.status) && entry.status.length > 0) {
           map[id] = entry.status;
         }
       }
-      return map;
     }
   } catch (err) {
-    if (err instanceof TuyaApiError && err.code === 28841002) {
-      throw err;
-    }
+    if (isFatalTuyaError(err)) throw err;
   }
 
   for (const id of deviceIds) {
+    if (Array.isArray(map[id]) && map[id].length > 0) continue;
+
+    // 1. Tuya v2.0 Shadow Properties
+    try {
+      const shadowRes = await tuyaRequest<unknown>(
+        config,
+        "GET",
+        `/v2.0/cloud/thing/${id}/shadow/properties`,
+      );
+      const props = extractShadowProperties(shadowRes);
+      if (props.length > 0) {
+        map[id] = props;
+        continue;
+      }
+    } catch (err) {
+      if (isFatalTuyaError(err)) throw err;
+    }
+
+    // 2. Tuya v1.0 IoT-03 Status
     try {
       const status = await tuyaRequest<Array<{ code: string; value: unknown }>>(
         config,
         "GET",
         `/v1.0/iot-03/devices/${id}/status`,
       );
-      if (Array.isArray(status)) {
+      if (Array.isArray(status) && status.length > 0) {
         map[id] = status;
         continue;
       }
     } catch (err) {
-      if (err instanceof TuyaApiError && (err.code === 2001 || err.code === 28841002)) {
-        throw err;
-      }
+      if (isFatalTuyaError(err)) throw err;
     }
 
+    // 3. Legacy v1.0 Device Status
     try {
       const legacyStatus = await tuyaRequest<Array<{ code: string; value: unknown }>>(
         config,
         "GET",
         `/v1.0/devices/${id}/status`,
       );
-      if (Array.isArray(legacyStatus)) {
+      if (Array.isArray(legacyStatus) && legacyStatus.length > 0) {
         map[id] = legacyStatus;
       }
     } catch (err) {
-      if (err instanceof TuyaApiError && err.code === 28841002) {
-        throw err;
-      }
+      if (isFatalTuyaError(err)) throw err;
     }
   }
 
   return map;
 }
 
+function normalizeDeviceDetail(raw: unknown): {
+  name?: string;
+  online?: boolean;
+  status?: Array<{ code: string; value: unknown }>;
+} | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const name = r.custom_name || r.name;
+  const online = typeof r.is_online === "boolean"
+    ? r.is_online
+    : (typeof r.online === "boolean" ? r.online : undefined);
+  return {
+    name: typeof name === "string" ? name : undefined,
+    online,
+    status: Array.isArray(r.status) ? (r.status as Array<{ code: string; value: unknown }>) : undefined,
+  };
+}
+
 async function fetchDeviceDetail(
   config: TuyaConfig,
   deviceId: string,
 ): Promise<{ name?: string; online?: boolean; status?: Array<{ code: string; value: unknown }> } | null> {
-  try {
-    return await tuyaRequest(config, "GET", `/v1.0/iot-03/devices/${deviceId}`);
-  } catch (err) {
-    if (err instanceof TuyaApiError && err.code === 28841002) {
-      throw err;
+  const detailPaths = [
+    `/v2.0/cloud/thing/${deviceId}`,
+    `/v1.0/iot-03/devices/${deviceId}`,
+    `/v1.0/devices/${deviceId}`,
+  ];
+  for (const p of detailPaths) {
+    try {
+      const raw = await tuyaRequest<unknown>(config, "GET", p);
+      const norm = normalizeDeviceDetail(raw);
+      if (norm) return norm;
+    } catch (err) {
+      if (isFatalTuyaError(err)) throw err;
     }
   }
-  try {
-    return await tuyaRequest(config, "GET", `/v1.0/devices/${deviceId}`);
-  } catch (err) {
-    if (err instanceof TuyaApiError && err.code === 28841002) {
-      throw err;
-    }
-    return null;
-  }
+  return null;
 }
+
+const SWITCH_FALLBACK_CATEGORIES = new Set(["kg", "cz", "pc", "tdq", "dlq", "dj", "dd", "dc", "xdd", "fwd"]);
+const LIGHT_FALLBACK_CATEGORIES = new Set(["dj", "dd", "xdd", "dc", "fwd"]);
 
 async function handleDiscover(config: TuyaConfig, uidOverride?: string) {
   let rawList: Array<Record<string, unknown>> = [];
   let firstError: unknown = null;
 
+  // 1. Primary (Tuya IoT Core v2.0 Cloud Thing List)
   try {
-    const res = await tuyaRequest<unknown>(
-      config,
-      "GET",
-      "/v1.0/iot-01/associated-users/devices?size=50",
-    );
-    if (Array.isArray(res)) {
-      rawList = res as Array<Record<string, unknown>>;
-    } else if (res && typeof res === "object") {
-      const obj = res as Record<string, unknown>;
-      if (Array.isArray(obj.devices)) rawList = obj.devices as Array<Record<string, unknown>>;
-      else if (Array.isArray(obj.list)) rawList = obj.list as Array<Record<string, unknown>>;
+    const collected: Array<Record<string, unknown>> = [];
+    const seenIds = new Set<string>();
+    let lastId = "";
+    for (let page = 0; page < 5; page++) {
+      const queryPath = lastId
+        ? `/v2.0/cloud/thing/device?page_size=20&last_id=${encodeURIComponent(lastId)}`
+        : "/v2.0/cloud/thing/device?page_size=20";
+      const pageRes = await tuyaRequest<unknown>(config, "GET", queryPath);
+      const items = extractDeviceList(pageRes);
+      for (const item of items) {
+        const itemId = sanitizeDeviceId(item.id || item.device_id);
+        if (!itemId || seenIds.has(itemId)) continue;
+        seenIds.add(itemId);
+        collected.push(item);
+      }
+      if (items.length < 20) break;
+      const tailId = sanitizeDeviceId(items[items.length - 1]?.id || items[items.length - 1]?.device_id);
+      if (!tailId || tailId === lastId) break;
+      lastId = tailId;
     }
+    rawList = collected;
   } catch (err) {
     firstError = err;
-    if (err instanceof TuyaApiError && (err.code === 1004 || err.code === 28841002)) {
-      throw err;
+    if (isFatalTuyaError(err)) throw err;
+  }
+
+  // 2. Fallback 1 (v1.0 Smart Home Associated Users)
+  if (rawList.length === 0) {
+    try {
+      const res = await tuyaRequest<unknown>(
+        config,
+        "GET",
+        "/v1.0/iot-01/associated-users/devices?size=50",
+      );
+      const items = extractDeviceList(res);
+      if (items.length > 0) {
+        rawList = items;
+        firstError = null;
+      }
+    } catch (err) {
+      if (!firstError) firstError = err;
+      if (isFatalTuyaError(err)) throw err;
     }
   }
 
+  // 3. Fallback 2 (v1.0 Specific UID Devices)
   const effectiveUid = String(uidOverride || config.uid || "").trim();
   if (rawList.length === 0 && effectiveUid) {
     try {
@@ -374,16 +459,14 @@ async function handleDiscover(config: TuyaConfig, uidOverride?: string) {
         "GET",
         `/v1.0/users/${encodeURIComponent(effectiveUid)}/devices`,
       );
-      if (Array.isArray(resByUid)) {
-        rawList = resByUid as Array<Record<string, unknown>>;
-      } else if (resByUid && typeof resByUid === "object") {
-        const obj = resByUid as Record<string, unknown>;
-        if (Array.isArray(obj.devices)) rawList = obj.devices as Array<Record<string, unknown>>;
-        else if (Array.isArray(obj.list)) rawList = obj.list as Array<Record<string, unknown>>;
+      const items = extractDeviceList(resByUid);
+      if (items.length > 0) {
+        rawList = items;
+        firstError = null;
       }
-      firstError = null;
     } catch (err) {
       if (!firstError) firstError = err;
+      if (isFatalTuyaError(err)) throw err;
     }
   }
 
@@ -410,13 +493,24 @@ async function handleDiscover(config: TuyaConfig, uidOverride?: string) {
       const statusList = Array.isArray(d.status) && d.status.length > 0
         ? d.status
         : (fetchedStatuses[deviceId] || []);
+      const category = String(d.category || "").trim().toLowerCase();
+      let switches = extractSwitches(statusList);
+      if (switches.length === 0 && SWITCH_FALLBACK_CATEGORIES.has(category)) {
+        switches = [{
+          code: LIGHT_FALLBACK_CATEGORIES.has(category) ? "switch_led" : "switch_1",
+          value: null,
+        }];
+      }
+      const online = typeof d.is_online === "boolean"
+        ? d.is_online
+        : (typeof d.online === "boolean" ? d.online : true);
       return {
         deviceId,
-        name: String(d.name || d.custom_name || "未命名开关"),
-        category: String(d.category || ""),
+        name: String(d.custom_name || d.name || "未命名开关"),
+        category,
         productName: String(d.product_name || ""),
-        online: typeof d.online === "boolean" ? d.online : true,
-        switches: extractSwitches(statusList),
+        online,
+        switches,
       };
     })
     .filter(Boolean);
@@ -479,18 +573,27 @@ async function handleToggle(
     return { error: "开关目标状态必须为开启 (true) 或关闭 (false)", status: 400 };
   }
 
-  const payload = { commands: [{ code, value: rawValue }] };
+  const v1Payload = { commands: [{ code, value: rawValue }] };
+  const attempts: Array<{ path: string; body: unknown }> = [
+    { path: `/v1.0/iot-03/devices/${deviceId}/commands`, body: v1Payload },
+    { path: `/v2.0/cloud/thing/${deviceId}/shadow/properties/issue`, body: { properties: JSON.stringify({ [code]: rawValue }) } },
+    { path: `/v1.0/devices/${deviceId}/commands`, body: v1Payload },
+  ];
 
-  try {
-    await tuyaRequest(config, "POST", `/v1.0/iot-03/devices/${deviceId}/commands`, payload);
-    return { ok: true, deviceId, code, value: rawValue };
-  } catch (err) {
-    if (err instanceof TuyaApiError && (err.code === 2001 || err.code === 28841002 || err.code === 1004)) {
-      throw err;
+  let lastErr: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      await tuyaRequest(config, "POST", attempt.path, attempt.body);
+      return { ok: true, deviceId, code, value: rawValue };
+    } catch (err) {
+      if (isFatalTuyaError(err) || (err instanceof TuyaApiError && err.code === 2001)) {
+        throw err;
+      }
+      lastErr = err;
     }
-    await tuyaRequest(config, "POST", `/v1.0/devices/${deviceId}/commands`, payload);
-    return { ok: true, deviceId, code, value: rawValue };
   }
+
+  throw lastErr || new Error("发送开关指令失败，请稍后重试");
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {

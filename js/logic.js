@@ -308,6 +308,20 @@
     return '还有 ' + days + ' 天';
   }
 
+  function filterPantryItems(items, searchQuery) {
+    const q = String(searchQuery || '').trim().toLowerCase();
+    if (!q) return (items || []).slice();
+    return (items || []).filter(function (item) {
+      if (!item) return false;
+      return (
+        String(item.name || '').toLowerCase().indexOf(q) !== -1 ||
+        String(item.location || '').toLowerCase().indexOf(q) !== -1 ||
+        String(item.quantity || '').toLowerCase().indexOf(q) !== -1 ||
+        String(item.expiryDate || '').toLowerCase().indexOf(q) !== -1
+      );
+    });
+  }
+
   /* ==================== ③ 家里物品管理（箱子 / 衣橱 / 柜子） ==================== */
   function parseItemBatchInput(text) {
     return String(text || '')
@@ -355,6 +369,67 @@
       const tb = b.updatedAt || b.createdAt || '';
       return String(tb).localeCompare(String(ta));
     });
+  }
+
+  function formatHomeContainerLocation(container) {
+    if (!container) return '';
+    const room = String(container.room || '').trim();
+    const name = String(container.name || '').trim();
+    const category = String(container.category || '').trim();
+    const containerLabel = name ? (name + (category ? '（' + category + '）' : '')) : (category ? '（' + category + '）' : '');
+    return [room, containerLabel].filter(Boolean).join(' · ');
+  }
+
+  function findHomeStorageMatches(containers, searchQuery) {
+    const q = String(searchQuery || '').trim().toLowerCase();
+    if (!q) return [];
+
+    const itemMatches = [];
+    const containerMatches = [];
+
+    (containers || []).forEach(function (c) {
+      if (!c) return;
+      const items = Array.isArray(c.items) ? c.items : [];
+      const locationText = formatHomeContainerLocation(c);
+      let matchedItemInContainer = false;
+
+      items.forEach(function (it) {
+        if (it && String(it.name || '').toLowerCase().indexOf(q) !== -1) {
+          matchedItemInContainer = true;
+          itemMatches.push({
+            type: 'item',
+            itemId: it.id,
+            itemName: it.name,
+            containerId: c.id,
+            containerName: c.name || '',
+            category: c.category || '',
+            room: c.room || '',
+            locationText: locationText
+          });
+        }
+      });
+
+      if (!matchedItemInContainer) {
+        const containerHits =
+          String(c.name || '').toLowerCase().indexOf(q) !== -1 ||
+          String(c.room || '').toLowerCase().indexOf(q) !== -1 ||
+          String(c.category || '').toLowerCase().indexOf(q) !== -1;
+
+        if (containerHits) {
+          containerMatches.push({
+            type: 'container',
+            containerId: c.id,
+            containerName: c.name || '',
+            category: c.category || '',
+            room: c.room || '',
+            itemCount: items.length,
+            locationText: locationText
+          });
+        }
+      }
+    });
+
+    return itemMatches.concat(containerMatches);
   }
 
   /* ==================== ④ 智能开关与涂鸦 6 个月续期逻辑 ==================== */
@@ -589,8 +664,11 @@
     classifyExpiryStatus: classifyExpiryStatus,
     evaluatePantryItems: evaluatePantryItems,
     formatExpiryCountdown: formatExpiryCountdown,
+    filterPantryItems: filterPantryItems,
     parseItemBatchInput: parseItemBatchInput,
     filterHomeContainers: filterHomeContainers,
+    formatHomeContainerLocation: formatHomeContainerLocation,
+    findHomeStorageMatches: findHomeStorageMatches,
     extractTuyaSwitchCodes: extractTuyaSwitchCodes,
     evaluateTuyaTrialStatus: evaluateTuyaTrialStatus,
     computeTuyaRenewalPlan: computeTuyaRenewalPlan,

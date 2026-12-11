@@ -369,7 +369,7 @@
                     '<div class="price-row' + (rec.isCheapest ? ' cheapest' : '') + '">' +
                       '<div style="min-width:0;flex:1;">' +
                         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
-                          (rec.isCheapest ? '<span class="badge badge-cheapest">最便宜</span>' : '') +
+                          (rec.isCheapest ? '<span class="badge badge-cheapest">🏆 最便宜</span>' : '') +
                           '<strong>' + esc(rec.locationDisplay) + '</strong>' +
                         '</div>' +
                         '<div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">' +
@@ -450,9 +450,10 @@
     return (
       '<div class="card pantry-card' + cls + '">' +
         '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
-          '<div>' +
+          '<div style="min-width:0;flex:1;">' +
             '<strong class="pantry-item-name" style="font-size:15.5px;">' + (isExp ? '🚨 ' : '') + esc(item.name) + '</strong>' +
-            '<div style="font-size:12.5px;color:' + (isExp ? '#b91c1c' : 'var(--text-secondary)') + ';margin-top:3px;">位置：' + esc(item.location) + ' · 数量：' + esc(item.quantity) + ' · 到期：' + esc(item.expiryDate) + '</div>' +
+            '<div><span class="pantry-loc-pill">📍 放在：' + esc(item.location) + '</span></div>' +
+            '<div style="font-size:12.5px;color:' + (isExp ? '#b91c1c' : 'var(--text-secondary)') + ';margin-top:4px;">数量：' + esc(item.quantity) + ' · 到期：' + esc(item.expiryDate) + '</div>' +
           '</div>' +
           '<span class="badge ' + badgeCls + '">' + esc(LH.logic.formatExpiryCountdown(item.daysUntilExpiry)) + '</span>' +
         '</div>' +
@@ -486,7 +487,52 @@
     $('pantry-mode-priority').classList.toggle('active', pantryViewMode === 'priority');
     $('pantry-mode-all').classList.toggle('active', pantryViewMode === 'all');
 
+    const search = ($('pantry-search') && $('pantry-search').value || '').trim();
+    const clearBtn = $('btn-clear-pantry-search');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !search);
+
+    const summaryEl = $('pantry-search-summary');
     const filterBox = $('pantry-location-filters');
+    const listEl = $('pantry-list');
+
+    if (search) {
+      filterBox.classList.add('hidden');
+      const matches = LH.logic.filterPantryItems(res.allSorted, search);
+      if (summaryEl) {
+        summaryEl.classList.remove('hidden');
+        const previewRows = matches.slice(0, 10).map(function (item) {
+          return (
+            '<div class="search-hit-row">' +
+              '<span class="search-hit-item">' + esc(item.name) + '</span>' +
+              '<span>→</span>' +
+              '<span class="search-hit-loc">📍 ' + esc(item.location) + '（' + esc(LH.logic.formatExpiryCountdown(item.daysUntilExpiry)) + '）</span>' +
+            '</div>'
+          );
+        }).join('');
+        summaryEl.innerHTML =
+          '<div class="search-summary-title">🔍 搜索「' + esc(search) + '」找到 ' + matches.length + ' 项（已搜全部库存）：</div>' +
+          (matches.length
+            ? previewRows + (matches.length > 10 ? '<div class="hint-text">仅展示前 10 条位置索引，下方可查看全部匹配卡片</div>' : '')
+            : '<div class="hint-text">没有找到匹配的食品或位置，请换个关键词或点「清除」。</div>');
+      }
+
+      if (!matches.length) {
+        listEl.innerHTML =
+          '<div class="empty-box">' +
+            '<div class="empty-title">没有找到匹配「' + esc(search) + '」的食品</div>' +
+            '<div class="empty-sub">点上方搜索框旁的「清除」可返回当前列表。</div>' +
+          '</div>';
+        return;
+      }
+      listEl.innerHTML = matches.map(renderPantryItemCard).join('');
+      return;
+    }
+
+    if (summaryEl) {
+      summaryEl.classList.add('hidden');
+      summaryEl.innerHTML = '';
+    }
+
     if (pantryViewMode === 'all') {
       filterBox.classList.remove('hidden');
       const locs = ['全部'].concat(getAllPantryLocations());
@@ -501,7 +547,6 @@
       filterBox.classList.add('hidden');
     }
 
-    const listEl = $('pantry-list');
     if (pantryViewMode === 'priority') {
       if (!res.expired.length && !res.expiringSoon.length) {
         listEl.innerHTML =
@@ -602,8 +647,49 @@
       );
     }).join('');
 
-    const search = ($('home-search').value || '').trim();
-    const list = LH.logic.filterHomeContainers(appData.homeContainers || [], homeCatFilter, search);
+    const search = ($('home-search') && $('home-search').value || '').trim();
+    const clearBtn = $('btn-clear-home-search');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !search);
+
+    const summaryEl = $('home-search-summary');
+    if (search) {
+      const hits = LH.logic.findHomeStorageMatches(appData.homeContainers || [], search);
+      if (summaryEl) {
+        summaryEl.classList.remove('hidden');
+        const hitRows = hits.slice(0, 12).map(function (hit) {
+          if (hit.type === 'item') {
+            return (
+              '<div class="search-hit-row">' +
+                '<span class="search-hit-item">' + esc(hit.itemName) + '</span>' +
+                '<span>→</span>' +
+                '<span class="search-hit-loc">📍 放在：' + esc(hit.locationText) + '</span>' +
+              '</div>'
+            );
+          }
+          return (
+            '<div class="search-hit-row">' +
+              '<span class="search-hit-item">' + esc(getCategoryIcon(hit.category) + ' ' + hit.containerName) + '</span>' +
+              '<span>→</span>' +
+              '<span class="search-hit-loc">📍 ' + esc(hit.locationText) + '（共 ' + hit.itemCount + ' 件）</span>' +
+            '</div>'
+          );
+        }).join('');
+        summaryEl.innerHTML =
+          '<div class="search-summary-title">🔍 搜索「' + esc(search) + '」找到 ' + hits.length + ' 条位置记录（已搜全部箱子/衣橱/柜子）：</div>' +
+          (hits.length
+            ? hitRows + (hits.length > 12 ? '<div class="hint-text">仅展示前 12 条位置索引，下方可查看完整卡片</div>' : '')
+            : '<div class="hint-text">没有找到匹配的物品、箱子或房间，请换个关键词或点「清除」。</div>');
+      }
+    } else if (summaryEl) {
+      summaryEl.classList.add('hidden');
+      summaryEl.innerHTML = '';
+    }
+
+    const list = LH.logic.filterHomeContainers(
+      appData.homeContainers || [],
+      search ? '全部' : homeCatFilter,
+      search
+    );
     const listEl = $('home-containers-list');
 
     if (!list.length) {
@@ -612,7 +698,7 @@
           '<div class="empty-title">' + (search ? '没有找到匹配的物品或箱子' : '还没有家里收纳记录') + '</div>' +
           '<div class="empty-sub">' +
             (search
-              ? '试试别的关键词，或切换上方「全部」分类查看。'
+              ? '点上方搜索框旁的「清除」可返回全部分类查看。'
               : '点击右上角「＋ 新增收纳」，建立「储藏室1号箱子」「衣橱」「柜子」并把里面的物品列出来！') +
           '</div>' +
         '</div>';
@@ -894,7 +980,7 @@
         : '尚未同步实时状态';
 
       return (
-        '<div class="card switch-card">' +
+        '<div class="card switch-card' + (isOn ? ' is-on-card' : '') + '">' +
           '<div class="switch-main-row">' +
             '<div class="switch-left">' +
               '<span class="switch-power-dot ' + dotCls + '" aria-hidden="true"></span>' +
@@ -1656,6 +1742,12 @@
       renderPantry();
     });
     $('btn-open-add-pantry').addEventListener('click', openAddPantryModal);
+    $('pantry-search').addEventListener('input', renderPantry);
+    $('btn-clear-pantry-search').addEventListener('click', function () {
+      $('pantry-search').value = '';
+      renderPantry();
+      $('pantry-search').focus();
+    });
 
     $('pantry-warn-days-input').addEventListener('change', function () {
       const clamped = LH.logic.clampWarningDays($('pantry-warn-days-input').value);
@@ -1721,6 +1813,11 @@
 
     // ③ 家里物品管理事件
     $('home-search').addEventListener('input', renderHomeStorage);
+    $('btn-clear-home-search').addEventListener('click', function () {
+      $('home-search').value = '';
+      renderHomeStorage();
+      $('home-search').focus();
+    });
     $('btn-open-add-container').addEventListener('click', openAddContainerModal);
 
     $('btn-add-container-cat').addEventListener('click', function () {
