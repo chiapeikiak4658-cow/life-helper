@@ -5,7 +5,7 @@
 
   const UNITS = ['g', 'kg', 'ml', 'l', '片', '件', '包', '瓶', '盒'];
   const DEFAULT_PANTRY_LOCATIONS = ['冷藏', '冷冻', '零食柜', '移动柜'];
-  const DEFAULT_CONTAINER_CATEGORIES = ['箱子', '衣橱', '柜子'];
+  const DEFAULT_CONTAINER_CATEGORIES = ['储藏室柜子', '衣橱', '柜子', '电视柜', '厨房橱柜'];
   const SWITCH_DP_PRESETS = [
     { code: 'switch_1', label: '开关 1 (switch_1)' },
     { code: 'switch_2', label: '开关 2 (switch_2)' },
@@ -288,6 +288,13 @@
     });
 
     function sortItems(a, b) {
+      if (sortBy === 'location') {
+        return (
+          String(a.location || '').localeCompare(String(b.location || ''), 'zh-CN') ||
+          (a.daysUntilExpiry - b.daysUntilExpiry) ||
+          String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')
+        );
+      }
       if (sortBy === 'name') {
         return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN') || (a.daysUntilExpiry - b.daysUntilExpiry);
       }
@@ -308,6 +315,56 @@
     return '还有 ' + days + ' 天';
   }
 
+  function parsePantryQuantity(item) {
+    const rawQty = String((item && item.quantity) != null ? item.quantity : '1').trim();
+    const explicitUnit = String((item && item.unit) || '').trim();
+    if (explicitUnit || /^\d+(?:\.\d+)?$/.test(rawQty)) {
+      const num = Number(rawQty);
+      return {
+        count: Number.isFinite(num) && num > 0 ? num : null,
+        unit: explicitUnit,
+        raw: rawQty
+      };
+    }
+    const match = rawQty.match(/^(\d+(?:\.\d+)?)\s*(.+)$/);
+    if (match) {
+      const num = Number(match[1]);
+      return {
+        count: Number.isFinite(num) && num > 0 ? num : null,
+        unit: match[2].trim(),
+        raw: rawQty
+      };
+    }
+    return {
+      count: null,
+      unit: explicitUnit,
+      raw: rawQty
+    };
+  }
+
+  function formatPantryQuantity(item) {
+    const parsed = parsePantryQuantity(item);
+    if (parsed.count !== null) {
+      return parsed.unit ? (parsed.count + ' ' + parsed.unit) : String(parsed.count);
+    }
+    return [parsed.raw || '1', parsed.unit].filter(Boolean).join(' ');
+  }
+
+  function canDecrementPantryItem(item) {
+    const parsed = parsePantryQuantity(item);
+    return Boolean(parsed.count !== null && parsed.count >= 2);
+  }
+
+  function decrementPantryQuantity(item) {
+    const parsed = parsePantryQuantity(item);
+    if (parsed.count === null || parsed.count < 2) return null;
+    const nextCount = Math.max(1, Number((parsed.count - 1).toFixed(2)));
+    return {
+      quantity: String(nextCount),
+      unit: parsed.unit
+    };
+  }
+
   function filterPantryItems(items, searchQuery) {
     const q = String(searchQuery || '').trim().toLowerCase();
     if (!q) return (items || []).slice();
@@ -317,12 +374,19 @@
         String(item.name || '').toLowerCase().indexOf(q) !== -1 ||
         String(item.location || '').toLowerCase().indexOf(q) !== -1 ||
         String(item.quantity || '').toLowerCase().indexOf(q) !== -1 ||
+        String(item.unit || '').toLowerCase().indexOf(q) !== -1 ||
         String(item.expiryDate || '').toLowerCase().indexOf(q) !== -1
       );
     });
   }
 
-  /* ==================== ③ 家里物品管理（箱子 / 衣橱 / 柜子） ==================== */
+  /* ==================== ③ 家里物品管理（收纳区：储藏室柜子 / 衣橱 / 柜子 / 电视柜 / 厨房橱柜） ==================== */
+  function normalizeContainerCategory(cat) {
+    const s = String(cat || '').trim();
+    if (s === '箱子') return '储藏室柜子';
+    return s || '储藏室柜子';
+  }
+
   function parseItemBatchInput(text) {
     return String(text || '')
       .split(/[\r\n,，、;；]+/)
@@ -330,7 +394,7 @@
       .filter(Boolean);
   }
 
-  function filterHomeContainers(containers, categoryFilter, searchQuery) {
+  function filterHomeContainers(containers, categoryFilter, searchQuery, sortBy) {
     const q = String(searchQuery || '').trim().toLowerCase();
     const cat = String(categoryFilter || '全部');
 
@@ -365,6 +429,18 @@
     });
 
     return result.sort(function (a, b) {
+      if (sortBy === 'name') {
+        return (
+          String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN') ||
+          String(a.category || '').localeCompare(String(b.category || ''), 'zh-CN')
+        );
+      }
+      if (sortBy === 'area') {
+        return (
+          String(a.category || '').localeCompare(String(b.category || ''), 'zh-CN') ||
+          String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')
+        );
+      }
       const ta = a.updatedAt || a.createdAt || '';
       const tb = b.updatedAt || b.createdAt || '';
       return String(tb).localeCompare(String(ta));
@@ -605,7 +681,9 @@
       ),
       customRegions: Array.from(new Set([].concat(remote.customRegions || [], local.customRegions || []))),
       customPantryLocations: Array.from(new Set([].concat(remote.customPantryLocations || [], local.customPantryLocations || []))),
-      customContainerCategories: Array.from(new Set([].concat(remote.customContainerCategories || [], local.customContainerCategories || []))),
+      customContainerCategories: Array.from(new Set([].concat(remote.customContainerCategories || [], local.customContainerCategories || []))).filter(function (c) {
+        return c && c !== '箱子';
+      }),
       priceRecords: mergeItemList(local.priceRecords, remote.priceRecords, deletedIds),
       pantryItems: mergeItemList(local.pantryItems, remote.pantryItems, deletedIds),
       homeContainers: mergeItemList(local.homeContainers, remote.homeContainers, deletedIds),
@@ -664,7 +742,12 @@
     classifyExpiryStatus: classifyExpiryStatus,
     evaluatePantryItems: evaluatePantryItems,
     formatExpiryCountdown: formatExpiryCountdown,
+    parsePantryQuantity: parsePantryQuantity,
+    formatPantryQuantity: formatPantryQuantity,
+    canDecrementPantryItem: canDecrementPantryItem,
+    decrementPantryQuantity: decrementPantryQuantity,
     filterPantryItems: filterPantryItems,
+    normalizeContainerCategory: normalizeContainerCategory,
     parseItemBatchInput: parseItemBatchInput,
     filterHomeContainers: filterHomeContainers,
     formatHomeContainerLocation: formatHomeContainerLocation,

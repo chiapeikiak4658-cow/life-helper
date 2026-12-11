@@ -369,6 +369,74 @@
         assert(roomHits.length === 1 && roomHits[0].type === 'container' && roomHits[0].containerId === 'c2', 'Falls back to container hit when room/container matches');
       });
 
+      // 21. Pantry quantity, optional unit & -1 decrement (>= 2 only)
+      test('parsePantryQuantity, formatPantryQuantity, canDecrementPantryItem and decrementPantryQuantity handle counts and optional units', function () {
+        const item3 = { quantity: '3', unit: '盒' };
+        assert(LH.logic.formatPantryQuantity(item3) === '3 盒', 'Formats 3 盒');
+        assert(LH.logic.canDecrementPantryItem(item3) === true, '3 >= 2 allows -1');
+        const dec2 = LH.logic.decrementPantryQuantity(item3);
+        assert(dec2 && dec2.quantity === '2' && dec2.unit === '盒', '3 盒 -> 2 盒');
+
+        const item1 = { quantity: '1', unit: '盒' };
+        assert(LH.logic.canDecrementPantryItem(item1) === false, '1 does not show -1');
+        assert(LH.logic.decrementPantryQuantity(item1) === null, '1 cannot decrement');
+
+        const legacyPack = { quantity: '2 包' };
+        assert(LH.logic.formatPantryQuantity(legacyPack) === '2 包', 'Parses legacy 2 包');
+        assert(LH.logic.canDecrementPantryItem(legacyPack) === true, 'Legacy 2 >= 2');
+        const decLegacy = LH.logic.decrementPantryQuantity(legacyPack);
+        assert(decLegacy && decLegacy.quantity === '1' && decLegacy.unit === '包', 'Legacy 2 包 -> 1 包');
+
+        const halfBag = { quantity: '半袋', unit: '' };
+        assert(LH.logic.formatPantryQuantity(halfBag) === '半袋', 'Keeps non-numeric qty text');
+        assert(LH.logic.canDecrementPantryItem(halfBag) === false, 'Non-numeric cannot decrement');
+      });
+
+      // 22. Pantry sortBy = 'location'
+      test('evaluatePantryItems sorts by storage location then expiry date when sortBy=location', function () {
+        const now = new Date(2026, 11, 11, 12, 0, 0);
+        const items = [
+          { id: 'z1', name: '雪糕', quantity: '1', location: '零食柜', expiryDate: '2026-12-12', createdAt: '1' },
+          { id: 'a1', name: '酸奶', quantity: '1', location: '冷藏', expiryDate: '2026-12-13', createdAt: '2' },
+          { id: 'a2', name: '牛奶', quantity: '1', location: '冷藏', expiryDate: '2026-12-12', createdAt: '3' }
+        ];
+        const res = LH.logic.evaluatePantryItems(items, 5, now, 'location');
+        assert(res.expiringSoon[0].location === '冷藏' && res.expiringSoon[0].id === 'a2', 'Cold earlier date first');
+        assert(res.expiringSoon[1].location === '冷藏' && res.expiringSoon[1].id === 'a1', 'Cold later date second');
+        assert(res.expiringSoon[2].location === '零食柜' && res.expiringSoon[2].id === 'z1', 'Snack cabinet third');
+      });
+
+      // 23. Storage areas defaults & legacy '箱子' migration
+      test('DEFAULT_CONTAINER_CATEGORIES includes new storage areas and normalizeData migrates legacy 箱子', function () {
+        const cats = LH.logic.DEFAULT_CONTAINER_CATEGORIES;
+        assert(cats.indexOf('箱子') === -1, '箱子 removed from defaults');
+        ['储藏室柜子', '衣橱', '柜子', '电视柜', '厨房橱柜'].forEach(function (c) {
+          assert(cats.indexOf(c) !== -1, 'Includes ' + c);
+        });
+        const norm = LH.storage.normalizeData({
+          customContainerCategories: ['箱子', '阳台柜'],
+          homeContainers: [
+            { id: 'c_old', name: '1号', category: '箱子', items: [] }
+          ]
+        });
+        assert(norm.homeContainers[0].category === '储藏室柜子', 'Legacy 箱子 migrated to 储藏室柜子');
+        assert(norm.customContainerCategories.indexOf('箱子') === -1 && norm.customContainerCategories.indexOf('阳台柜') !== -1, 'Filters legacy 箱子 from custom cats');
+      });
+
+      // 24. Home storage sort by 'name' vs 'area'
+      test('filterHomeContainers sorts accurately by name and area (收纳区)', function () {
+        const list = [
+          { id: '1', name: 'M主卧柜', category: '衣橱', items: [], updatedAt: '1' },
+          { id: '2', name: 'Z厨房柜', category: '厨房橱柜', items: [], updatedAt: '2' },
+          { id: '3', name: 'A客厅柜', category: '电视柜', items: [], updatedAt: '3' }
+        ];
+        const byName = LH.logic.filterHomeContainers(list, '全部', '', 'name');
+        assert(byName[0].name === 'A客厅柜' && byName[1].name === 'M主卧柜' && byName[2].name === 'Z厨房柜', 'Sorts A, M, Z by name');
+
+        const byArea = LH.logic.filterHomeContainers(list, '全部', '', 'area');
+        assert(byArea[0].category === '厨房橱柜' && byArea[1].category === '电视柜' && byArea[2].category === '衣橱', 'Sorts C, D, Y by 收纳区');
+      });
+
       const summary = document.getElementById('summary');
       summary.textContent = 'Result: ' + passed + ' PASSED, ' + failed + ' FAILED';
       summary.className = failed === 0 ? 'pass' : 'fail';

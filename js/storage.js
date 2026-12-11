@@ -57,9 +57,18 @@
     const dispCur = raw.displayUnitCurrency === 'MYR' ? 'MYR' : 'SGD';
     const rawContainers = Array.isArray(raw.homeContainers) ? raw.homeContainers : [];
     const normalizedContainers = rawContainers.map(function (c) {
+      const normCat = LH.logic
+        ? LH.logic.normalizeContainerCategory(c && c.category)
+        : (c && c.category === '箱子' ? '储藏室柜子' : ((c && c.category) || '储藏室柜子'));
       return Object.assign({}, c, {
+        category: normCat,
         items: Array.isArray(c && c.items) ? c.items : []
       });
+    });
+
+    const rawContainerCats = Array.isArray(raw.customContainerCategories) ? raw.customContainerCategories : [];
+    const cleanedContainerCats = rawContainerCats.filter(function (cat) {
+      return cat && cat !== '箱子';
     });
 
     return Object.assign({}, base, raw, {
@@ -74,7 +83,7 @@
       priceRecords: Array.isArray(raw.priceRecords) ? raw.priceRecords : [],
       customPantryLocations: Array.isArray(raw.customPantryLocations) ? raw.customPantryLocations : [],
       pantryItems: Array.isArray(raw.pantryItems) ? raw.pantryItems : [],
-      customContainerCategories: Array.isArray(raw.customContainerCategories) ? raw.customContainerCategories : [],
+      customContainerCategories: cleanedContainerCats,
       homeContainers: normalizedContainers,
       smartSwitches: Array.isArray(raw.smartSwitches) ? raw.smartSwitches : [],
       tuyaTrialMeta: LH.logic

@@ -37,7 +37,8 @@
 
   // 家里物品管理状态
   let homeCatFilter = '全部';
-  let selectedContainerCat = '箱子';
+  let selectedContainerCat = '储藏室柜子';
+  let homeSortBy = 'name';
 
   // 智能开关状态
   let switchRoomFilter = '全部';
@@ -419,6 +420,7 @@
     $('pantry-modal-title').textContent = '添加食品';
     $('pantry-name').value = '';
     $('pantry-qty').value = '1';
+    $('pantry-unit').value = '';
     $('pantry-custom-loc').value = '';
     selectedPantryLoc = '冷藏';
     const d = new Date();
@@ -434,7 +436,9 @@
     $('pantry-edit-id').value = item.id;
     $('pantry-modal-title').textContent = '编辑食品';
     $('pantry-name').value = item.name;
-    $('pantry-qty').value = item.quantity;
+    const parsedQty = LH.logic.parsePantryQuantity(item);
+    $('pantry-qty').value = parsedQty.count !== null ? String(parsedQty.count) : (parsedQty.raw || '1');
+    $('pantry-unit').value = parsedQty.unit || '';
     $('pantry-expiry').value = item.expiryDate;
     selectedPantryLoc = item.location || '冷藏';
     renderPantryFormLocChips();
@@ -446,6 +450,8 @@
     const isSoon = item.status === 'expiring_soon';
     const cls = isExp ? ' expired' : isSoon ? ' soon' : '';
     const badgeCls = isExp ? 'badge-expired' : isSoon ? 'badge-soon' : 'badge-fresh';
+    const qtyDisplay = LH.logic.formatPantryQuantity(item);
+    const canMinus = LH.logic.canDecrementPantryItem(item);
 
     return (
       '<div class="card pantry-card' + cls + '">' +
@@ -453,7 +459,11 @@
           '<div style="min-width:0;flex:1;">' +
             '<strong class="pantry-item-name" style="font-size:15.5px;">' + (isExp ? '🚨 ' : '') + esc(item.name) + '</strong>' +
             '<div><span class="pantry-loc-pill">📍 放在：' + esc(item.location) + '</span></div>' +
-            '<div style="font-size:12.5px;color:' + (isExp ? '#b91c1c' : 'var(--text-secondary)') + ';margin-top:4px;">数量：' + esc(item.quantity) + ' · 到期：' + esc(item.expiryDate) + '</div>' +
+            '<div class="pantry-qty-row" style="font-size:12.5px;color:' + (isExp ? '#b91c1c' : 'var(--text-secondary)') + ';">' +
+              '<span>数量：<strong>' + esc(qtyDisplay) + '</strong></span>' +
+              (canMinus ? '<button type="button" class="btn-qty-minus" data-pantry-minus="' + esc(item.id) + '" title="数量减 1" aria-label="数量减 1">－1</button>' : '') +
+              '<span>· 到期：' + esc(item.expiryDate) + '</span>' +
+            '</div>' +
           '</div>' +
           '<span class="badge ' + badgeCls + '">' + esc(LH.logic.formatExpiryCountdown(item.daysUntilExpiry)) + '</span>' +
         '</div>' +
@@ -584,17 +594,19 @@
     listEl.innerHTML = filtered.map(renderPantryItemCard).join('');
   }
 
-  /* ==================== ③ 家里物品管理（箱子 / 衣橱 / 柜子） ==================== */
+  /* ==================== ③ 家里物品管理（收纳区） ==================== */
   function getAllContainerCategories() {
     return Array.from(
       new Set(LH.logic.DEFAULT_CONTAINER_CATEGORIES.concat(appData.customContainerCategories || []))
-    );
+    ).filter(function (c) { return c && c !== '箱子'; });
   }
 
   function getCategoryIcon(cat) {
-    if (cat === '箱子') return '📦';
+    if (cat === '储藏室柜子') return '📦';
     if (cat === '衣橱') return '👗';
     if (cat === '柜子') return '🗄️';
+    if (cat === '电视柜') return '📺';
+    if (cat === '厨房橱柜') return '🍳';
     return '🏷️';
   }
 
@@ -617,7 +629,7 @@
     $('container-custom-cat').value = '';
     $('container-items-label').textContent = '里面放了什么（支持多个，用顿号、逗号或换行隔开）';
     $('container-items-input').value = '';
-    selectedContainerCat = '箱子';
+    selectedContainerCat = '储藏室柜子';
     renderContainerFormCatChips();
     openModal('modal-container');
   }
@@ -632,13 +644,16 @@
     $('container-custom-cat').value = '';
     $('container-items-label').textContent = '追加更多物品（选填，原清单会保留）';
     $('container-items-input').value = '';
-    selectedContainerCat = c.category || '箱子';
+    selectedContainerCat = LH.logic.normalizeContainerCategory(c.category);
     renderContainerFormCatChips();
     openModal('modal-container');
   }
 
   function renderHomeStorage() {
     const allCats = ['全部'].concat(getAllContainerCategories());
+    if (allCats.indexOf(homeCatFilter) === -1) {
+      homeCatFilter = '全部';
+    }
     $('home-category-filters').innerHTML = allCats.map(function (cat) {
       return (
         '<button type="button" class="chip-btn' + (homeCatFilter === cat ? ' active' : '') + '" data-home-cat-filter="' + esc(cat) + '">' +
@@ -646,6 +661,10 @@
         '</button>'
       );
     }).join('');
+
+    document.querySelectorAll('[data-home-sort]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-home-sort') === homeSortBy);
+    });
 
     const search = ($('home-search') && $('home-search').value || '').trim();
     const clearBtn = $('btn-clear-home-search');
@@ -675,10 +694,10 @@
           );
         }).join('');
         summaryEl.innerHTML =
-          '<div class="search-summary-title">🔍 搜索「' + esc(search) + '」找到 ' + hits.length + ' 条位置记录（已搜全部箱子/衣橱/柜子）：</div>' +
+          '<div class="search-summary-title">🔍 搜索「' + esc(search) + '」找到 ' + hits.length + ' 条位置记录（已搜全部收纳区）：</div>' +
           (hits.length
             ? hitRows + (hits.length > 12 ? '<div class="hint-text">仅展示前 12 条位置索引，下方可查看完整卡片</div>' : '')
-            : '<div class="hint-text">没有找到匹配的物品、箱子或房间，请换个关键词或点「清除」。</div>');
+            : '<div class="hint-text">没有找到匹配的物品、收纳区或房间，请换个关键词或点「清除」。</div>');
       }
     } else if (summaryEl) {
       summaryEl.classList.add('hidden');
@@ -688,18 +707,19 @@
     const list = LH.logic.filterHomeContainers(
       appData.homeContainers || [],
       search ? '全部' : homeCatFilter,
-      search
+      search,
+      homeSortBy
     );
     const listEl = $('home-containers-list');
 
     if (!list.length) {
       listEl.innerHTML =
         '<div class="empty-box">' +
-          '<div class="empty-title">' + (search ? '没有找到匹配的物品或箱子' : '还没有家里收纳记录') + '</div>' +
+          '<div class="empty-title">' + (search ? '没有找到匹配的物品或收纳区' : '还没有家里收纳记录') + '</div>' +
           '<div class="empty-sub">' +
             (search
-              ? '点上方搜索框旁的「清除」可返回全部分类查看。'
-              : '点击右上角「＋ 新增收纳」，建立「储藏室1号箱子」「衣橱」「柜子」并把里面的物品列出来！') +
+              ? '点上方搜索框旁的「清除」可返回全部收纳区查看。'
+              : '点击右上角「＋ 新增收纳」，建立「储藏室柜子」「电视柜」「厨房橱柜」「衣橱」并把里面的物品列出来！') +
           '</div>' +
         '</div>';
       return;
@@ -719,7 +739,7 @@
               );
             }).join('') +
           '</div>'
-        : '<div style="font-size:12.5px;color:var(--text-muted);">箱子/柜子里还是空的，在下面直接添加物品吧</div>';
+        : '<div style="font-size:12.5px;color:var(--text-muted);">收纳区里还是空的，在下面直接添加物品吧</div>';
 
       return (
         '<div class="card container-card">' +
@@ -1777,6 +1797,7 @@
       const editId = $('pantry-edit-id').value;
       const name = $('pantry-name').value.trim();
       const quantity = $('pantry-qty').value.trim() || '1';
+      const unit = ($('pantry-unit').value || '').trim();
       const expiryDate = $('pantry-expiry').value;
       if (!name || !expiryDate) return showToast('请填写食品名称和到期日');
 
@@ -1788,6 +1809,7 @@
               return Object.assign({}, i, {
                 name: name,
                 quantity: quantity,
+                unit: unit,
                 location: selectedPantryLoc,
                 expiryDate: expiryDate,
                 updatedAt: nowISO
@@ -1798,6 +1820,7 @@
                 id: LH.storage.uid('pantry'),
                 name: name,
                 quantity: quantity,
+                unit: unit,
                 location: selectedPantryLoc,
                 expiryDate: expiryDate,
                 createdAt: nowISO,
@@ -2316,8 +2339,33 @@
           return;
         }
         if (btn.hasAttribute('data-pantry-sort')) {
-          pantrySortBy = btn.getAttribute('data-pantry-sort') === 'name' ? 'name' : 'expiry';
+          const sortVal = btn.getAttribute('data-pantry-sort');
+          pantrySortBy = (sortVal === 'name' || sortVal === 'location') ? sortVal : 'expiry';
           renderPantry();
+          return;
+        }
+        if (btn.hasAttribute('data-pantry-minus')) {
+          const id = btn.getAttribute('data-pantry-minus');
+          const item = (appData.pantryItems || []).find(function (i) { return i.id === id; });
+          const dec = item && LH.logic.decrementPantryQuantity(item);
+          if (!dec) return;
+          const nowISO = new Date().toISOString();
+          let nextLabel = '';
+          mutateData(function (prev) {
+            return Object.assign({}, prev, {
+              pantryItems: (prev.pantryItems || []).map(function (i) {
+                if (i.id !== id) return i;
+                const updated = Object.assign({}, i, {
+                  quantity: dec.quantity,
+                  unit: dec.unit,
+                  updatedAt: nowISO
+                });
+                nextLabel = LH.logic.formatPantryQuantity(updated);
+                return updated;
+              })
+            });
+          });
+          showToast('数量已减 1，当前剩余：' + nextLabel);
           return;
         }
         if (btn.hasAttribute('data-pantry-form-loc')) {
@@ -2342,6 +2390,11 @@
             });
           });
           showToast(isEat ? '已标记为吃完了 ✅' : '已标记为丢掉了 🗑');
+          return;
+        }
+        if (btn.hasAttribute('data-home-sort')) {
+          homeSortBy = btn.getAttribute('data-home-sort') === 'area' ? 'area' : 'name';
+          renderHomeStorage();
           return;
         }
         if (btn.hasAttribute('data-home-cat-filter')) {
